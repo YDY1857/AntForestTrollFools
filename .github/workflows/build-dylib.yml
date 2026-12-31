@@ -26,7 +26,9 @@ jobs:
         run: make test
 
       - name: Build universal arm64 + arm64e dylibs
-        run: DEVELOPER_DIR="$(xcode-select -p)" make
+        run: |
+          DEVELOPER_DIR="$(xcode-select -p)" make clean
+          DEVELOPER_DIR="$(xcode-select -p)" make
 
       - name: Verify dylib architectures
         run: |
