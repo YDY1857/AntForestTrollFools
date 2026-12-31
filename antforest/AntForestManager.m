@@ -3403,6 +3403,7 @@ static BOOL isSafeFarmTask(NSString *taskType, NSString *title) {
         [lowerTitle containsString:@"花园世界"] ||
         [lowerTitle containsString:@"消消消"] ||
         [lowerTitle containsString:@"助农"] || [lowerTitle containsString:@"好货"] || [lowerTitle containsString:@"好物"] ||
+        [lowerType containsString:@"afeifengshouji"] || [lowerTitle containsString:@"阿肥送你"] ||
         [lowerTitle containsString:@"游戏"] ||
         [lowerTitle containsString:@"乐园"]) {
         return YES;
@@ -5665,22 +5666,22 @@ static NSTimeInterval sLastPvpRewardClaimAt = 0;
                         [title containsString:@"逛"] ||
                         [title containsString:@"搜"];
     if (isOpenGreenScene || isDaoliuTask) {
-        if (isFarmScene) {
-            // 芭芭农场全场景任务在服务端不支持 applyTask（调用必报 3000 系统出错），直接跳过申请
+        if (isFarmScene || isDodoScene) {
+            // 芭芭农场与神奇物种在服务端不支持 applyTask（调用必报 3000 系统出错），直接跳过预申请
             return;
         }
         NSString *cbApplyOg = [NSString stringWithFormat:@"rpc_af_task_apply_og_%@.%@", timeStamp, randNum];
-        afRegisterTaskRpcMeta(cbApplyOg, scene, taskType, title, NO, YES, @"H5");
-        NSString *argOg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.applyTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"requestType\":\"H5\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, taskType, source, cbApplyOg];
+        afRegisterTaskRpcMeta(cbApplyOg, scene, taskType, title, NO, YES, @"RPC");
+        NSString *argOg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.applyTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, taskType, source, cbApplyOg];
         [self safeFlushBridge:bridge message:argOg url:url];
         return;
     }
     
-    // 常规 VITALITY/FOREST 场景：先发 OpenGreen（H5），错峰 0.2s 再补发旧版 antiep.applyTask，彻底避免同步覆写 lastRpcOperationType
+    // 常规 VITALITY/FOREST 场景：先发 OpenGreen（RPC），错峰 0.2s 再补发旧版 antiep.applyTask，彻底避免同步覆写 lastRpcOperationType
     if ([scene containsString:@"VITALITY"] || [scene containsString:@"FOREST"]) {
         NSString *cbApplyOg = [NSString stringWithFormat:@"rpc_af_task_apply_og_%@.%@", timeStamp, randNum];
-        afRegisterTaskRpcMeta(cbApplyOg, scene, taskType, title, NO, YES, @"H5");
-        NSString *argOg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.applyTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"requestType\":\"H5\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, taskType, source, cbApplyOg];
+        afRegisterTaskRpcMeta(cbApplyOg, scene, taskType, title, NO, YES, @"RPC");
+        NSString *argOg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.applyTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, taskType, source, cbApplyOg];
         [self safeFlushBridge:bridge message:argOg url:url];
         
         NSString *capScene = [scene copy];
@@ -8397,7 +8398,9 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 }
             }
         } else if ([resCode isEqualToString:@"400000040"] || [resDesc containsString:@"不支持rpc调用"] || [resCode isEqualToString:@"400000001"] || [resDesc containsString:@"任务全局配置不存在"]) {
-            BOOL isKnownOpenGreenFin = [dodoRespId hasPrefix:@"rpc_af_task_ogfin_"] || [dodoRespId hasPrefix:@"rpc_af_task_altfin_"];
+            BOOL isKnownOpenGreenFin = [dodoRespId hasPrefix:@"rpc_af_task_ogfin_"] ||
+                                       [dodoRespId hasPrefix:@"rpc_af_task_altfin_"] ||
+                                       [opType containsString:@"finishTaskopengreen"];
             BOOL isLegacyAntiepRpc = [dodoRespId hasPrefix:@"rpc_af_legacy_antiep_"] ||
                                      [dodoRespId hasPrefix:@"rpc_af_farm_fin_"] ||
                                      [dodoRespId hasPrefix:@"rpc_af_farm_ogfin_"] ||
@@ -8408,7 +8411,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                               (!rpcMeta && !isKnownOpenGreenFin && [opType containsString:@"applyTask"]);
             BOOL isDaoliuTaskKey = [resolvedKey.lowercaseString containsString:@"taobao"] || [resolvedKey.lowercaseString containsString:@"daoliu"] || [resolvedKey.lowercaseString containsString:@"tb_"] || [resolvedKey.lowercaseString containsString:@"uc"];
             NSTimeInterval nowErrAt = [[NSDate date] timeIntervalSince1970];
-            BOOL isAmbiguousRecentNonFatal = (!dodoRespId.length && !rpcMeta &&
+            BOOL isAmbiguousRecentNonFatal = (!dodoRespId.length && !rpcMeta && !isKnownOpenGreenFin &&
                                               ((sLastLegacyAntiepRpcSentAt > 0 && (nowErrAt - sLastLegacyAntiepRpcSentAt < 2.5)) ||
                                                (sLastApplyTaskRpcSentAt > 0 && (nowErrAt - sLastApplyTaskRpcSentAt < 2.5))));
             if (isLegacyAntiepRpc || isApplyRpc || isDaoliuTaskKey || isAmbiguousRecentNonFatal) {
@@ -10298,6 +10301,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
     initDailyTaskCache();
     
     NSInteger taskDelayIndex = 0;
+    NSInteger tpJumpDelayIndex = 0;
     NSInteger manorClaimedCount = 0;
     NSInteger manorTotalCount = 0;
     NSInteger manorDoneCount = 0;
@@ -10306,8 +10310,9 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
     
     for (NSDictionary *task in taskList) {
         if (![task isKindOfClass:NSDictionary.class]) continue;
+        NSString *bizKey = [task[@"bizKey"] isKindOfClass:NSString.class] ? task[@"bizKey"] : @"";
+        if (!bizKey.length) continue;
         manorTotalCount++;
-        NSString *bizKey = task[@"bizKey"] ?: @"";
         NSString *taskId = task[@"taskId"] ?: @"";
         NSString *status = task[@"taskStatus"] ?: @"";
         NSString *title = task[@"title"] ?: (bizKey.length ? bizKey : taskId);
@@ -10389,7 +10394,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 afExtractUrlParamDeep(manorJumpUrl, @"third_token").length > 0 ||
                 afExtractUrlParamDeep(manorJumpUrl, @"tToken").length > 0
             );
-            if (isManorTpJump && taskDelayIndex < 4) {
+            if (isManorTpJump && tpJumpDelayIndex < 6) {
                 NSString *mAltKey = [NSString stringWithFormat:@"%@:MANOR_TP:%@", getCurrentDateString(), bizKey];
                 BOOL mAltTried = NO;
                 @synchronized(self) {
@@ -10402,30 +10407,35 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                     NSString *tBizKey = [bizKey copy];
                     NSString *tUrl = [manorJumpUrl copy];
                     NSString *tScene = ([task[@"sceneCode"] isKindOfClass:NSString.class] && [task[@"sceneCode"] length]) ? [task[@"sceneCode"] copy] : @"ANTFARM_FOOD_TASK";
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((taskDelayIndex * 2200 + 600) * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((tpJumpDelayIndex * 2200 + 600) * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
                         [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：正在提交跨端跳转回调“%@”...", tTitle]];
                         [self submitThirdPartyJumpMtopForJumpUrl:tUrl sceneCode:tScene taskType:tBizKey taskTitle:tTitle bridge:[self effectiveManorBridge]];
                     });
-                    taskDelayIndex++;
+                    tpJumpDelayIndex++;
                 }
                 continue;
             }
             
+            // 仅放行明确无消费/非外部 App 的纯端内 VIEW 浏览任务（避免被 Game 分类或“淘宝闪购果园逛一逛”误拦）
+            BOOL isSafeManorViewBrowse = ([mode isEqualToString:@"VIEW"] &&
+                                          ([title containsString:@"逛一逛"] || [title containsString:@"果园逛一逛"]) &&
+                                          ![title containsString:@"充值"] && ![title containsString:@"下单"] && ![title containsString:@"外卖"] &&
+                                          ![title containsString:@"快手"] && ![title containsString:@"美团"] && ![title containsString:@"今日头条"]);
             // 过滤纯游戏玩局类、跨 App 外链及非浏览类系统任务，杜绝无意义的高频轰炸触发庄园风控
-            if ([cat isEqualToString:@"Game"] || [cat isEqualToString:@"Game_Charge"] ||
+            if (!isSafeManorViewBrowse && ([cat isEqualToString:@"Game"] || [cat isEqualToString:@"Game_Charge"] ||
                 [title containsString:@"快手"] || [title containsString:@"美团"] ||
                 [title containsString:@"今日头条"] || [title containsString:@"旧衣回收"] ||
                 [title containsString:@"外卖"] || [title containsString:@"淘宝闪购"] ||
                 [title containsString:@"淘宝视频"] || [title containsString:@"雇佣小鸡"] ||
                 [title containsString:@"小鸡厨房"] || [title containsString:@"做美食"] ||
                 [title containsString:@"抽抽乐"] || [title containsString:@"家庭新活动"] ||
-                [title containsString:@"金豆"] || [title containsString:@"借呗"] || [title containsString:@"花呗"]) {
+                [title containsString:@"金豆"] || [title containsString:@"借呗"] || [title containsString:@"花呗"])) {
                 [self recordTaskSkipModule:@"MANOR" sceneCode:@"ANTFARM_FOOD_TASK" taskType:bizKey title:title status:status playType:mode reason:@"LOCAL_FILTER_GAME_EXT" jumpUrl:manorJumpUrl];
                 continue;
             }
             
-            // 针对 VIEW 或 TRIGGER 模式的纯端内安全浏览任务进行低频串行触发（间隔 1.8 秒，单轮最多 4 个，杜绝风控）
-            if ([mode isEqualToString:@"VIEW"] || [mode isEqualToString:@"TRIGGER"]) {
+            // 针对 VIEW / TRIGGER / COUNT_DOWN 模式的纯端内安全浏览任务进行低频串行触发（间隔 1.8 秒，单轮最多 4 个，杜绝风控）
+            if ([mode isEqualToString:@"VIEW"] || [mode isEqualToString:@"TRIGGER"] || [mode isEqualToString:@"COUNT_DOWN"]) {
                 if (taskDelayIndex >= 4) continue;
                 NSString *taskKey = [NSString stringWithFormat:@"ANTFARM_FOOD_TASK:%@", bizKey];
                 if (![gDailyCompletedTasks containsObject:taskKey]) {
@@ -10446,8 +10456,9 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
     }
     
     // 如果有触发的任务，延时后重新查询任务列表，以便自动检测到 FINISHED 并领取饲料入包
-    if (taskDelayIndex > 0) {
-        int64_t refreshDelay = (int64_t)((taskDelayIndex * 2200 + 3500) * NSEC_PER_MSEC);
+    if (taskDelayIndex > 0 || tpJumpDelayIndex > 0) {
+        NSInteger maxDelayCount = MAX(taskDelayIndex, tpJumpDelayIndex);
+        int64_t refreshDelay = (int64_t)((maxDelayCount * 2200 + 3500) * NSEC_PER_MSEC);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, refreshDelay), dispatch_get_main_queue(), ^{
             [self queryManorFarmTasksWithForce:YES];
         });

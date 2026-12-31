@@ -48,4 +48,12 @@ grep -Fq 'AntForestTaskDiag.log' "$source_file"
 grep -Fq 'UIActivityViewController' "$entry_file"
 grep -Fq 'toggleTaskDiagProbe:' "$entry_file"
 
+echo "[7/7] Checking round-2 diag probe fixes (shortWin, applyTask, manor, farm)..."
+grep -Fq 'if (isFarmScene || isDodoScene)' "$source_file"
+grep -Fq '[opType containsString:@"finishTaskopengreen"]' "$source_file"
+grep -Fq 'isSafeManorViewBrowse' "$source_file"
+grep -Fq 'COUNT_DOWN' "$source_file"
+grep -Fq 'tpJumpDelayIndex' "$source_file"
+grep -Fq 'afeifengshouji' "$source_file"
+
 echo "PASS: All RPC 400000040 / H5 fallback / diag probe checks passed!"
