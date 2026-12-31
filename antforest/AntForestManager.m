@@ -2544,6 +2544,72 @@ static NSMutableDictionary<NSString *, NSNumber *> *gFarmTaskRetryCounts = nil;
 static NSMutableDictionary<NSString *, NSNumber *> *gVitalityTaskRetryCounts = nil;
 static NSMutableDictionary<NSString *, NSNumber *> *gLastTaskRightsTimes = nil;
 static NSMutableDictionary<NSString *, NSNumber *> *gDailyTaskExecCounts = nil;
+static NSMutableDictionary<NSString *, NSDictionary *> *sPendingTaskRpcMeta = nil;
+static NSMutableSet<NSString *> *sTaskAltReqTypeTried = nil;
+static NSTimeInterval sLastLegacyAntiepRpcSentAt = 0;
+static NSTimeInterval sLastApplyTaskRpcSentAt = 0;
+
+static NSObject *afTaskRpcMetaLock(void) {
+    static NSObject *sLock = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        sLock = [[NSObject alloc] init];
+    });
+    return sLock;
+}
+
+static void afRegisterTaskRpcMeta(NSString *cbId, NSString *sceneCode, NSString *taskType, NSString *title, BOOL isLegacy, BOOL isApply, NSString *reqType) {
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    if (isLegacy) {
+        sLastLegacyAntiepRpcSentAt = now;
+    }
+    if (isApply) {
+        sLastApplyTaskRpcSentAt = now;
+    }
+    if (!cbId.length) return;
+    NSString *sc = sceneCode ?: @"";
+    NSString *tt = taskType ?: @"";
+    NSString *taskKey = (sc.length && tt.length) ? [NSString stringWithFormat:@"%@:%@", sc, tt] : @"";
+    NSDictionary *meta = @{
+        @"taskKey": taskKey,
+        @"sceneCode": sc,
+        @"taskType": tt,
+        @"title": title ?: @"",
+        @"isLegacy": @(isLegacy),
+        @"isApply": @(isApply),
+        @"reqType": reqType ?: @"",
+        @"ts": @(now)
+    };
+    @synchronized (afTaskRpcMetaLock()) {
+        if (!sPendingTaskRpcMeta) {
+            sPendingTaskRpcMeta = [NSMutableDictionary dictionary];
+        }
+        if (sPendingTaskRpcMeta.count > 80) {
+            NSMutableArray<NSString *> *expiredKeys = [NSMutableArray array];
+            for (NSString *k in sPendingTaskRpcMeta) {
+                NSTimeInterval ts = [sPendingTaskRpcMeta[k][@"ts"] doubleValue];
+                if (now - ts > 60.0) {
+                    [expiredKeys addObject:k];
+                }
+            }
+            if (expiredKeys.count) {
+                [sPendingTaskRpcMeta removeObjectsForKeys:expiredKeys];
+            }
+        }
+        sPendingTaskRpcMeta[cbId] = meta;
+    }
+}
+
+static NSDictionary *afConsumeTaskRpcMeta(NSString *cbId) {
+    if (!cbId.length) return nil;
+    @synchronized (afTaskRpcMetaLock()) {
+        NSDictionary *meta = sPendingTaskRpcMeta[cbId];
+        if (meta) {
+            [sPendingTaskRpcMeta removeObjectForKey:cbId];
+        }
+        return meta;
+    }
+}
 static BOOL sSerialRoutineRunning = NO;
 static NSTimeInterval sSerialRoutineStartedAt = 0;
 static NSTimeInterval sLastSerialRoutineCompletedAt = 0;
@@ -2658,9 +2724,19 @@ static void initDailyTaskCache(void) {
                 [defaults setBool:YES forKey:@"vitality_sign_fix_v332_2"];
                 [defaults synchronize];
             }
+            if (![defaults boolForKey:@"vitality_failed_reset_v333_rpc_h5_fix1"]) {
+                [gDailyFailedTasks removeAllObjects];
+                [defaults setObject:@[] forKey:@"vitality_daily_failed"];
+                [defaults setBool:YES forKey:@"vitality_failed_reset_v333_rpc_h5_fix1"];
+                [defaults synchronize];
+            }
         } else {
             gDailyCompletedTasks = [NSMutableSet set];
             gDailyFailedTasks = [NSMutableSet set];
+            @synchronized (afTaskRpcMetaLock()) {
+                [sTaskAltReqTypeTried removeAllObjects];
+                [sPendingTaskRpcMeta removeAllObjects];
+            }
             if (vitalityTaskQueue) {
                 [vitalityTaskQueue removeAllObjects];
             }
@@ -5407,20 +5483,40 @@ static NSTimeInterval sLastPvpRewardClaimAt = 0;
             // 芭芭农场全场景任务在服务端不支持 applyTask（调用必报 3000 系统出错），直接跳过申请
             return;
         }
-        NSString *argOg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.applyTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", scene, taskType, source, timeStamp, randNum];
+        NSString *cbApplyOg = [NSString stringWithFormat:@"rpc_af_task_apply_og_%@.%@", timeStamp, randNum];
+        afRegisterTaskRpcMeta(cbApplyOg, scene, taskType, title, NO, YES, @"H5");
+        NSString *argOg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.applyTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"requestType\":\"H5\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, taskType, source, cbApplyOg];
         [self safeFlushBridge:bridge message:argOg url:url];
         return;
     }
     
-    // 1. 标准 antiep.applyTask
-    NSString *arg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.applyTask\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", scene, taskType, source, timeStamp, randNum];
-    [self safeFlushBridge:bridge message:arg url:url];
-    
-    // 2. OpenGreen 任务网关同步申请
+    // 常规 VITALITY/FOREST 场景：先发 OpenGreen（H5），错峰 0.2s 再补发旧版 antiep.applyTask，彻底避免同步覆写 lastRpcOperationType
     if ([scene containsString:@"VITALITY"] || [scene containsString:@"FOREST"]) {
-        NSString *argOg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.applyTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", scene, taskType, source, timeStamp, [AntForestManager getNumberRandom:15]];
+        NSString *cbApplyOg = [NSString stringWithFormat:@"rpc_af_task_apply_og_%@.%@", timeStamp, randNum];
+        afRegisterTaskRpcMeta(cbApplyOg, scene, taskType, title, NO, YES, @"H5");
+        NSString *argOg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.applyTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"requestType\":\"H5\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, taskType, source, cbApplyOg];
         [self safeFlushBridge:bridge message:argOg url:url];
+        
+        NSString *capScene = [scene copy];
+        NSString *capTaskType = [taskType copy];
+        NSString *capTitle = [title copy];
+        NSString *capSource = [source copy];
+        NSString *capUrl = [url copy];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(200 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            NSString *legacyTs = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
+            NSString *cbLegacy = [NSString stringWithFormat:@"rpc_af_legacy_antiep_apply_%@.%@", legacyTs, [AntForestManager getNumberRandom:15]];
+            afRegisterTaskRpcMeta(cbLegacy, capScene, capTaskType, capTitle, YES, YES, @"RPC");
+            NSString *argLegacy = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.applyTask\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", capScene, capTaskType, capSource, cbLegacy];
+            [self safeFlushBridge:bridge message:argLegacy url:capUrl];
+        });
+        return;
     }
+    
+    // 其他非 OpenGreen 场景：仅发标准 antiep.applyTask（独立 legacy callbackId 前缀防误拉黑）
+    NSString *cbLegacyApply = [NSString stringWithFormat:@"rpc_af_legacy_antiep_apply_%@.%@", timeStamp, randNum];
+    afRegisterTaskRpcMeta(cbLegacyApply, scene, taskType, title, YES, YES, @"RPC");
+    NSString *arg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.applyTask\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, taskType, source, cbLegacyApply];
+    [self safeFlushBridge:bridge message:arg url:url];
 }
 
 -(void)applyVitalityTask:(NSString *)taskType sceneCode:(NSString *)sceneCode {
@@ -6084,15 +6180,21 @@ static NSString *afUrlEncodeQueryComponent(NSString *str) {
     //   同时补发 com.alipay.antieptask.finishTaskopengreen (source=BABA_FARM, callbackId=rpc_af_farm_ogfin_ 防误拉黑)，恢复老版 V2/导流/浮球全覆盖
     if (isFarmScene) {
         if ([scene containsString:@"ANTORCHARD_DRAW"]) {
-            NSString *argOrchardDrawFinish = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.finishTaskantorchard\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"outBizNo\":\"%@\",\"sceneCode\":\"%@\",\"source\":\"antorchard\",\"taskType\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", outBizNo, scene, taskType, timeStamp, randNum];
+            NSString *cbFarmDrawFin = [NSString stringWithFormat:@"rpc_af_farm_drawfin_%@.%@", timeStamp, randNum];
+            afRegisterTaskRpcMeta(cbFarmDrawFin, scene, taskType, title, NO, NO, @"RPC");
+            NSString *argOrchardDrawFinish = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.finishTaskantorchard\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"outBizNo\":\"%@\",\"sceneCode\":\"%@\",\"source\":\"antorchard\",\"taskType\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", outBizNo, scene, taskType, cbFarmDrawFin];
             [self safeFlushBridge:bridge message:argOrchardDrawFinish url:url];
         } else {
             NSString *effectiveUid = self.myUserId.length ? self.myUserId : ([[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"");
             NSString *farmOutBiz = [NSString stringWithFormat:@"%@%@", effectiveUid, timeStamp];
-            NSString *argOrchardFinish = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.finishTask\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"outBizNo\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"%@\",\"source\":\"ANTFARM_ORCHARD\",\"taskType\":\"%@\",\"userId\":\"%@\",\"version\":\"20250812.01\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", farmOutBiz, scene, taskType, effectiveUid, timeStamp, randNum];
+            NSString *cbFarmFin = [NSString stringWithFormat:@"rpc_af_farm_fin_%@.%@", timeStamp, randNum];
+            afRegisterTaskRpcMeta(cbFarmFin, scene, taskType, title, YES, NO, @"NORMAL");
+            NSString *argOrchardFinish = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.finishTask\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"outBizNo\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"%@\",\"source\":\"ANTFARM_ORCHARD\",\"taskType\":\"%@\",\"userId\":\"%@\",\"version\":\"20250812.01\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", farmOutBiz, scene, taskType, effectiveUid, cbFarmFin];
             [self safeFlushBridge:bridge message:argOrchardFinish url:url];
             
-            NSString *argFarmOgFinish = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.finishTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"outBizNo\":\"%@_og\",\"requestType\":\"RPC\",\"source\":\"BABA_FARM\"}],\"getResponse\":true},\"callbackId\":\"rpc_af_farm_ogfin_%@.%@\"}]", scene, taskType, outBizNo, timeStamp, [AntForestManager getNumberRandom:15]];
+            NSString *cbFarmOgFin = [NSString stringWithFormat:@"rpc_af_farm_ogfin_%@.%@", timeStamp, [AntForestManager getNumberRandom:15]];
+            afRegisterTaskRpcMeta(cbFarmOgFin, scene, taskType, title, NO, NO, @"H5");
+            NSString *argFarmOgFinish = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.finishTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"outBizNo\":\"%@_og\",\"requestType\":\"H5\",\"source\":\"BABA_FARM\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, taskType, outBizNo, cbFarmOgFin];
             [self safeFlushBridge:bridge message:argFarmOgFinish url:url];
         }
         return;
@@ -6110,30 +6212,81 @@ static NSString *afUrlEncodeQueryComponent(NSString *str) {
                         [title containsString:@"逛"] ||
                         [title containsString:@"搜"];
     if (isOpenGreenScene || isDaoliuTask) {
-        // 对齐 Sesame-GR AntForestRpcCall.finishMonopolyTask：新版保护地任务必须使用 requestType="H5"，避免服务端以不支持 RPC（400000040）驳回
-        NSString *ogRequestType = isMonopolyScene ? @"H5" : @"RPC";
-        NSString *argOpenGreen = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.finishTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"outBizNo\":\"%@_og\",\"requestType\":\"%@\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", scene, taskType, outBizNo, ogRequestType, source, timeStamp, randNum];
+        // 统一使用 requestType="H5" 避免服务端以不支持 RPC（400000040）驳回；若返回 400000040 则在回包处自动回退 1 次 RPC
+        NSString *ogRequestType = @"H5";
+        NSString *cbOg = [NSString stringWithFormat:@"rpc_af_task_ogfin_%@.%@", timeStamp, randNum];
+        afRegisterTaskRpcMeta(cbOg, scene, taskType, title, NO, NO, ogRequestType);
+        NSString *argOpenGreen = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.finishTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"outBizNo\":\"%@_og\",\"requestType\":\"%@\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, taskType, outBizNo, ogRequestType, source, cbOg];
         [self safeFlushBridge:bridge message:argOpenGreen url:url];
         if (isLotteryScene && ([taskType containsString:@"XLIGHT"] || [taskType containsString:@"AD_"])) {
-            NSString *argAd = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.finishTask\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"outBizNo\":\"%@_ad\",\"requestType\":\"RPC\",\"sceneCode\":\"%@\",\"source\":\"ADBASICLIB\",\"taskType\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", outBizNo, scene, taskType, timeStamp, [AntForestManager getNumberRandom:15]];
+            NSString *cbAd = [NSString stringWithFormat:@"rpc_af_legacy_antiep_adfin_%@.%@", timeStamp, [AntForestManager getNumberRandom:15]];
+            afRegisterTaskRpcMeta(cbAd, scene, taskType, title, YES, NO, @"RPC");
+            NSString *argAd = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.finishTask\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"outBizNo\":\"%@_ad\",\"requestType\":\"RPC\",\"sceneCode\":\"%@\",\"source\":\"ADBASICLIB\",\"taskType\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", outBizNo, scene, taskType, cbAd];
             [self safeFlushBridge:bridge message:argAd url:url];
         }
         return;
     }
     
-    // 1. 标准 antiep.finishTask
-    NSString *argGreen = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.finishTask\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"outBizNo\":\"%@\",\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", scene, taskType, outBizNo, source, timeStamp, randNum];
-    [self safeFlushBridge:bridge message:argGreen url:url];
-    
-    // 2. 农场非主场景（如 10021、BABA_FARM_TASK）同时补充主场景 ANTFARM_ORCHARD_TASK_V2 双向确认
-    if (isFarmScene && ![scene isEqualToString:@"ANTFARM_ORCHARD_TASK_V2"] && ![scene isEqualToString:@"ORCHARD_LIMITED_TIME_CHALLENGE"]) {
-        NSString *argGreenV2 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.finishTask\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"ANTFARM_ORCHARD_TASK_V2\",\"taskType\":\"%@\",\"outBizNo\":\"%@_v2\",\"requestType\":\"RPC\",\"source\":\"BABA_FARM\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", taskType, outBizNo, timeStamp, [AntForestManager getNumberRandom:15]];
-        [self safeFlushBridge:bridge message:argGreenV2 url:url];
-    }
-    
-    // 3. 补充 antieptask.finishTaskopengreen 兼容 OpenGreen 任务网关（全场景支持）
-    NSString *argOpenGreen = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.finishTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"outBizNo\":\"%@_og\",\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", scene, taskType, outBizNo, source, timeStamp, [AntForestManager getNumberRandom:15]];
+    // 默认场景（领奖励/绿洲乐园等）：先发 OpenGreen（H5），错峰 0.35s 再静默补发旧版 antiep.finishTask（独立 legacy 前缀防误拉黑）
+    NSString *cbOg = [NSString stringWithFormat:@"rpc_af_task_ogfin_%@.%@", timeStamp, randNum];
+    afRegisterTaskRpcMeta(cbOg, scene, taskType, title, NO, NO, @"H5");
+    NSString *argOpenGreen = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.finishTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"outBizNo\":\"%@_og\",\"requestType\":\"H5\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, taskType, outBizNo, source, cbOg];
     [self safeFlushBridge:bridge message:argOpenGreen url:url];
+    
+    NSString *capScene = [scene copy];
+    NSString *capTaskType = [taskType copy];
+    NSString *capTitle = [title copy];
+    NSString *capOutBizNo = [outBizNo copy];
+    NSString *capSource = [source copy];
+    NSString *capUrl = [url copy];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(350 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+        NSString *legacyTs = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
+        NSString *cbLegacy = [NSString stringWithFormat:@"rpc_af_legacy_antiep_fin_%@.%@", legacyTs, [AntForestManager getNumberRandom:15]];
+        afRegisterTaskRpcMeta(cbLegacy, capScene, capTaskType, capTitle, YES, NO, @"RPC");
+        NSString *argGreen = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.finishTask\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"outBizNo\":\"%@\",\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", capScene, capTaskType, capOutBizNo, capSource, cbLegacy];
+        [self safeFlushBridge:bridge message:argGreen url:capUrl];
+    });
+}
+
+-(void)finishVitalityTaskWithFallbackRequestType:(NSString *)reqType taskType:(NSString *)taskType sceneCode:(NSString *)sceneCode taskTitle:(NSString *)title {
+    NSString *scene = sceneCode.length ? sceneCode : @"ANTFOREST_VITALITY_TASK";
+    BOOL isManorScene = [scene containsString:@"ANTFARM_FOOD"] || [scene containsString:@"MANOR"];
+    BOOL isFarmScene = !isManorScene && ([scene containsString:@"FARM"] || [scene containsString:@"ORCHARD"] || [scene isEqualToString:@"10021"] || [scene isEqualToString:@"3646"] || [scene hasPrefix:@"BABA_"]);
+    BOOL isMonopolyScene = [scene containsString:@"MONOPOLY"] || [scene containsString:@"HSDWY"];
+    BOOL isLotteryScene = [scene containsString:@"DRAW"] || [scene containsString:@"LOTTERY"];
+    BOOL isRescueScene = [scene containsString:@"RESCUE"];
+    BOOL isOceanScene = [scene containsString:@"OCEAN"] || isRescueScene;
+    BOOL isAIFishScene = [scene containsString:@"AIFISH"] && !isRescueScene;
+    BOOL isDodoScene = [scene containsString:@"ANTDODO"] || [scene containsString:@"DODO"];
+    PSDJsBridge *bridge = nil;
+    if (isManorScene) {
+        bridge = (self.manorBridge && self.manorBridge != self.jsBridge) ? self.manorBridge : self.jsBridge;
+    } else if (isAIFishScene) {
+        bridge = self.aiFishBridge ?: self.oceanBridge ?: self.rewardTaskBridge ?: self.jsBridge;
+    } else if (isDodoScene) {
+        bridge = self.dodoBridge ?: self.rewardTaskBridge ?: self.jsBridge;
+    } else if (isOceanScene) {
+        bridge = self.oceanBridge ?: self.rewardTaskBridge ?: self.jsBridge;
+    } else if (isFarmScene) {
+        bridge = self.farmBridge ?: self.jsBridge;
+    } else if (isMonopolyScene) {
+        bridge = self.monopolyBridge ?: self.jsBridge;
+    } else if (isLotteryScene) {
+        bridge = self.lotteryBridge ?: self.rewardTaskBridge ?: self.jsBridge;
+    } else {
+        bridge = self.rewardTaskBridge ?: self.jsBridge;
+    }
+    if (!taskType.length || !bridge) return;
+    NSString *effectiveReqType = reqType.length ? reqType : @"RPC";
+    NSString *timeStamp = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
+    NSString *randNum = [AntForestManager getNumberRandom:15];
+    NSString *outBizNo = [NSString stringWithFormat:@"%@_%@_%@", taskType, timeStamp, [AntForestManager getNumberRandom:6]];
+    NSString *url = [self urlForSceneCode:scene bridge:bridge];
+    NSString *source = isManorScene ? @"antfarm" : (isDodoScene ? @"ANTDODO" : ((isRescueScene || isAIFishScene) ? @"ANT_OCEAN" : (isOceanScene ? @"ANT_FOREST" : (isFarmScene ? @"BABA_FARM" : @"ANTFOREST"))));
+    NSString *cbAlt = [NSString stringWithFormat:@"rpc_af_task_altfin_%@.%@", timeStamp, randNum];
+    afRegisterTaskRpcMeta(cbAlt, scene, taskType, title, NO, NO, effectiveReqType);
+    NSString *argAlt = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.finishTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"outBizNo\":\"%@_alt\",\"requestType\":\"%@\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, taskType, outBizNo, effectiveReqType, source, cbAlt];
+    [self safeFlushBridge:bridge message:argAlt url:url];
 }
 
 -(void)receiveVitalityTaskAward:(NSString *)taskType sceneCode:(NSString *)sceneCode taskTitle:(NSString *)title awardName:(NSString *)awardName {
@@ -6208,39 +6361,55 @@ static NSString *afUrlEncodeQueryComponent(NSString *str) {
                         [title containsString:@"逛"] ||
                         [title containsString:@"搜"];
     if (isOpenGreenScene || isDaoliuTask) {
-        NSString *argOpenGreen = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.receiveTaskAwardopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"ignoreLimit\":false,\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", scene, taskType, source, timeStamp, randNum];
+        NSString *cbOgRcv = [NSString stringWithFormat:@"rpc_af_task_ogrcv_%@.%@", timeStamp, randNum];
+        afRegisterTaskRpcMeta(cbOgRcv, scene, taskType, title, NO, NO, @"RPC");
+        NSString *argOpenGreen = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.receiveTaskAwardopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"ignoreLimit\":false,\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, taskType, source, cbOgRcv];
         [self safeFlushBridge:bridge message:argOpenGreen url:url];
         if (![pureTaskType isEqualToString:taskType]) {
-            NSString *argOpenPure = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.receiveTaskAwardopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"ignoreLimit\":false,\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", scene, pureTaskType, source, timeStamp, [AntForestManager getNumberRandom:15]];
+            NSString *cbOgPureRcv = [NSString stringWithFormat:@"rpc_af_task_ogrcv_%@.%@", timeStamp, [AntForestManager getNumberRandom:15]];
+            afRegisterTaskRpcMeta(cbOgPureRcv, scene, taskType, title, NO, NO, @"RPC");
+            NSString *argOpenPure = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.receiveTaskAwardopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"ignoreLimit\":false,\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, pureTaskType, source, cbOgPureRcv];
             [self safeFlushBridge:bridge message:argOpenPure url:url];
         }
         return;
     }
     
-    // 1. 标准 antiep.receiveTaskAward
-    NSString *argGreen = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.receiveTaskAward\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"ignoreLimit\":false,\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", scene, taskType, source, timeStamp, randNum];
-    [bridge _doFlushMessageQueue:argGreen url:url];
+    // 1. 标准 antiep.receiveTaskAward（独立 legacy 前缀 + safeFlushBridge 防离屏丢包）
+    NSString *cbLegacyRcv = [NSString stringWithFormat:@"rpc_af_legacy_antiep_rcv_%@.%@", timeStamp, randNum];
+    afRegisterTaskRpcMeta(cbLegacyRcv, scene, taskType, title, YES, NO, @"RPC");
+    NSString *argGreen = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.receiveTaskAward\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"ignoreLimit\":false,\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, taskType, source, cbLegacyRcv];
+    [self safeFlushBridge:bridge message:argGreen url:url];
     if ([scene containsString:@"LEYUAN"] || [scene containsString:@"GAME"] || [scene containsString:@"COMMON"]) {
-        NSString *argLeyuanOpenGreen = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.receiveTaskAwardopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"ignoreLimit\":true,\"requestType\":\"RPC\",\"sceneCode\":\"%@\",\"source\":\"ch_appcenter__chsub_9patch\",\"taskType\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", scene, taskType, timeStamp, [AntForestManager getNumberRandom:15]];
+        NSString *cbLeyuanRcv = [NSString stringWithFormat:@"rpc_af_task_ogrcv_%@.%@", timeStamp, [AntForestManager getNumberRandom:15]];
+        afRegisterTaskRpcMeta(cbLeyuanRcv, scene, taskType, title, NO, NO, @"RPC");
+        NSString *argLeyuanOpenGreen = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.receiveTaskAwardopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"ignoreLimit\":true,\"requestType\":\"RPC\",\"sceneCode\":\"%@\",\"source\":\"ch_appcenter__chsub_9patch\",\"taskType\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, taskType, cbLeyuanRcv];
         [self safeFlushBridge:bridge message:argLeyuanOpenGreen url:url];
     }
     if (![pureTaskType isEqualToString:taskType]) {
-        NSString *argPure = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.receiveTaskAward\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"ignoreLimit\":false,\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", scene, pureTaskType, source, timeStamp, [AntForestManager getNumberRandom:15]];
-        [bridge _doFlushMessageQueue:argPure url:url];
+        NSString *cbLegacyPureRcv = [NSString stringWithFormat:@"rpc_af_legacy_antiep_rcv_%@.%@", timeStamp, [AntForestManager getNumberRandom:15]];
+        afRegisterTaskRpcMeta(cbLegacyPureRcv, scene, taskType, title, YES, NO, @"RPC");
+        NSString *argPure = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.receiveTaskAward\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"ignoreLimit\":false,\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, pureTaskType, source, cbLegacyPureRcv];
+        [self safeFlushBridge:bridge message:argPure url:url];
     }
     
     // 2. 农场非主场景同时发送主场景领奖确认
     if (isFarmScene && ![scene isEqualToString:@"ANTFARM_ORCHARD_TASK_V2"]) {
-        NSString *argGreenV2 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.receiveTaskAward\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"ANTFARM_ORCHARD_TASK_V2\",\"taskType\":\"%@\",\"ignoreLimit\":false,\"requestType\":\"RPC\",\"source\":\"BABA_FARM\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", taskType, timeStamp, [AntForestManager getNumberRandom:15]];
-        [bridge _doFlushMessageQueue:argGreenV2 url:url];
+        NSString *cbLegacyV2Rcv = [NSString stringWithFormat:@"rpc_af_legacy_antiep_rcv_%@.%@", timeStamp, [AntForestManager getNumberRandom:15]];
+        afRegisterTaskRpcMeta(cbLegacyV2Rcv, scene, taskType, title, YES, NO, @"RPC");
+        NSString *argGreenV2 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.receiveTaskAward\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"ANTFARM_ORCHARD_TASK_V2\",\"taskType\":\"%@\",\"ignoreLimit\":false,\"requestType\":\"RPC\",\"source\":\"BABA_FARM\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", taskType, cbLegacyV2Rcv];
+        [self safeFlushBridge:bridge message:argGreenV2 url:url];
     }
     
     // 3. 补充 antieptask.receiveTaskAwardopengreen（全场景支持）
-    NSString *argOpenGreen = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.receiveTaskAwardopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"ignoreLimit\":false,\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", scene, taskType, source, timeStamp, [AntForestManager getNumberRandom:15]];
-    [bridge _doFlushMessageQueue:argOpenGreen url:url];
+    NSString *cbOgRcv = [NSString stringWithFormat:@"rpc_af_task_ogrcv_%@.%@", timeStamp, [AntForestManager getNumberRandom:15]];
+    afRegisterTaskRpcMeta(cbOgRcv, scene, taskType, title, NO, NO, @"RPC");
+    NSString *argOpenGreen = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.receiveTaskAwardopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"ignoreLimit\":false,\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, taskType, source, cbOgRcv];
+    [self safeFlushBridge:bridge message:argOpenGreen url:url];
     if (![pureTaskType isEqualToString:taskType]) {
-        NSString *argOpenPure = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.receiveTaskAwardopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"ignoreLimit\":false,\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", scene, pureTaskType, source, timeStamp, [AntForestManager getNumberRandom:15]];
-        [bridge _doFlushMessageQueue:argOpenPure url:url];
+        NSString *cbOgPureRcv = [NSString stringWithFormat:@"rpc_af_task_ogrcv_%@.%@", timeStamp, [AntForestManager getNumberRandom:15]];
+        afRegisterTaskRpcMeta(cbOgPureRcv, scene, taskType, title, NO, NO, @"RPC");
+        NSString *argOpenPure = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.receiveTaskAwardopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"ignoreLimit\":false,\"requestType\":\"RPC\",\"source\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, pureTaskType, source, cbOgPureRcv];
+        [self safeFlushBridge:bridge message:argOpenPure url:url];
     }
 }
 
@@ -7250,6 +7419,8 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         NSString *resDesc = [NSString stringWithFormat:@"%@", data[@"desc"] ?: (data[@"resultDesc"] ?: @"")];
         NSString *errMsg = [NSString stringWithFormat:@"%@", data[@"errorMessage"] ?: @""];
         NSString *opType = [NSString stringWithFormat:@"%@", (args[@"operationType"] ?: data[@"operationType"]) ?: (self.lastRpcOperationType ?: @"")];
+        NSString *dodoRespId = [NSString stringWithFormat:@"%@", args[@"responseId"] ?: (args[@"callbackId"] ?: (data[@"responseId"] ?: (data[@"callbackId"] ?: @"")))];
+        NSDictionary *rpcMeta = dodoRespId.length ? afConsumeTaskRpcMeta(dodoRespId) : nil;
         id rawDataVal = args[@"data"] ?: data[@"data"];
         NSString *signDateStr = [rawDataVal isKindOfClass:NSString.class] ? (NSString *)rawDataVal : nil;
         BOOL isSignDate = (signDateStr.length >= 8 && signDateStr.length <= 15 && [signDateStr containsString:@"-"]);
@@ -7261,7 +7432,8 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         BOOL finishHasNoNextStage = ([finishVO isKindOfClass:NSDictionary.class] && finishVO[@"hasNextStage"] && ![finishVO[@"hasNextStage"] boolValue]);
         NSString *respTaskType = [NSString stringWithFormat:@"%@", finishVO[@"taskType"] ?: (receiveVO[@"taskType"] ?: (data[@"taskType"] ?: (args[@"taskType"] ?: @"")))];
         NSString *respSceneCode = [NSString stringWithFormat:@"%@", finishVO[@"sceneCode"] ?: (receiveVO[@"sceneCode"] ?: (data[@"sceneCode"] ?: (args[@"sceneCode"] ?: @"")))];
-        NSString *resolvedKey = (respTaskType.length && respSceneCode.length) ? [NSString stringWithFormat:@"%@:%@", respSceneCode, respTaskType] : gCurrentExecutingTaskKey;
+        NSString *metaTaskKey = [rpcMeta[@"taskKey"] isKindOfClass:NSString.class] ? rpcMeta[@"taskKey"] : @"";
+        NSString *resolvedKey = (respTaskType.length && respSceneCode.length) ? [NSString stringWithFormat:@"%@:%@", respSceneCode, respTaskType] : (metaTaskKey.length ? metaTaskKey : gCurrentExecutingTaskKey);
         
         // 缓存森林寻宝 activityId（严格限定 ANTFOREST 场景，严禁被芭芭农场/庄园抽抽乐的 drawActivity 覆盖污染！）
         NSDictionary *drawActivity = [data[@"drawActivity"] isKindOfClass:NSDictionary.class] ? data[@"drawActivity"] : nil;
@@ -7277,7 +7449,6 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             }
         }
         // 识别神奇物种 homePage / collect / consumeProp / V2 刮刮卡（scratchCard）回包
-        NSString *dodoRespId = [NSString stringWithFormat:@"%@", args[@"responseId"] ?: (args[@"callbackId"] ?: (data[@"responseId"] ?: (data[@"callbackId"] ?: @"")))];
         NSDictionary *dodoInner = [data[@"data"] isKindOfClass:NSDictionary.class] ? data[@"data"] : ([args[@"data"] isKindOfClass:NSDictionary.class] ? args[@"data"] : nil);
         if (!dodoInner && (data[@"energyGram"] != nil || data[@"curCollection"] != nil || [dodoRespId hasPrefix:@"rpc_af_dodo_scratch_"] || [opType containsString:@"antdodo.rpc.h5.scratchCard"])) {
             dodoInner = data;
@@ -8026,7 +8197,9 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 }
             }
         } else if ([resCode isEqualToString:@"3000"] || [args[@"error"] integerValue] == 3000 || [data[@"error"] integerValue] == 3000 || [args[@"error"] integerValue] == 999) {
-            BOOL isLegacyAntiepRpc = [opType hasPrefix:@"com.alipay.antiep."] && ![opType containsString:@"antieptask"];
+            BOOL isLegacyAntiepRpc = [dodoRespId hasPrefix:@"rpc_af_legacy_antiep_"] ||
+                                     [rpcMeta[@"isLegacy"] boolValue] ||
+                                     (!rpcMeta && [opType hasPrefix:@"com.alipay.antiep."] && ![opType containsString:@"antieptask"]);
             if (!isLegacyAntiepRpc) {
                 static NSTimeInterval lastErrLogTime = 0;
                 NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
@@ -8036,11 +8209,53 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 }
             }
         } else if ([resCode isEqualToString:@"400000040"] || [resDesc containsString:@"不支持rpc调用"] || [resCode isEqualToString:@"400000001"] || [resDesc containsString:@"任务全局配置不存在"]) {
-            BOOL isLegacyAntiepRpc = [opType hasPrefix:@"com.alipay.antiep."] && ![opType containsString:@"antieptask"];
+            BOOL isKnownOpenGreenFin = [dodoRespId hasPrefix:@"rpc_af_task_ogfin_"] || [dodoRespId hasPrefix:@"rpc_af_task_altfin_"];
+            BOOL isLegacyAntiepRpc = [dodoRespId hasPrefix:@"rpc_af_legacy_antiep_"] ||
+                                     [dodoRespId hasPrefix:@"rpc_af_farm_fin_"] ||
+                                     [dodoRespId hasPrefix:@"rpc_af_farm_ogfin_"] ||
+                                     [rpcMeta[@"isLegacy"] boolValue] ||
+                                     (!rpcMeta && !isKnownOpenGreenFin && [opType hasPrefix:@"com.alipay.antiep."] && ![opType containsString:@"antieptask"]);
+            BOOL isApplyRpc = [dodoRespId hasPrefix:@"rpc_af_task_apply_"] ||
+                              [rpcMeta[@"isApply"] boolValue] ||
+                              (!rpcMeta && !isKnownOpenGreenFin && [opType containsString:@"applyTask"]);
             BOOL isDaoliuTaskKey = [resolvedKey.lowercaseString containsString:@"taobao"] || [resolvedKey.lowercaseString containsString:@"daoliu"] || [resolvedKey.lowercaseString containsString:@"tb_"] || [resolvedKey.lowercaseString containsString:@"uc"];
-            if (isLegacyAntiepRpc || isDaoliuTaskKey) {
-                // 旧版 antiep RPC 对导流/浏览/淘宝类任务不支持直接调用属于正常回包，已被 OpenGreen 覆盖，严禁误将任务加入失败黑名单
+            NSTimeInterval nowErrAt = [[NSDate date] timeIntervalSince1970];
+            BOOL isAmbiguousRecentNonFatal = (!dodoRespId.length && !rpcMeta &&
+                                              ((sLastLegacyAntiepRpcSentAt > 0 && (nowErrAt - sLastLegacyAntiepRpcSentAt < 2.5)) ||
+                                               (sLastApplyTaskRpcSentAt > 0 && (nowErrAt - sLastApplyTaskRpcSentAt < 2.5))));
+            if (isLegacyAntiepRpc || isApplyRpc || isDaoliuTaskKey || isAmbiguousRecentNonFatal) {
+                // 旧版 antiep RPC、applyTask 预申请、导流任务及无归属短窗回包属于非致命报错，严禁误将任务加入失败黑名单
                 return;
+            }
+            // OpenGreen H5 失败时自动回退 1 次 requestType="RPC"，避免误杀仅接受 RPC 通道的任务
+            if (resolvedKey.length && ![dodoRespId hasPrefix:@"rpc_af_task_altfin_"] && ![rpcMeta[@"reqType"] isEqualToString:@"RPC"]) {
+                BOOL alreadyTriedAlt = NO;
+                @synchronized (afTaskRpcMetaLock()) {
+                    if (!sTaskAltReqTypeTried) {
+                        sTaskAltReqTypeTried = [NSMutableSet set];
+                    }
+                    alreadyTriedAlt = [sTaskAltReqTypeTried containsObject:resolvedKey];
+                    if (!alreadyTriedAlt) {
+                        [sTaskAltReqTypeTried addObject:resolvedKey];
+                    }
+                }
+                if (!alreadyTriedAlt) {
+                    NSString *fbScene = [rpcMeta[@"sceneCode"] isKindOfClass:NSString.class] ? rpcMeta[@"sceneCode"] : @"";
+                    NSString *fbTaskType = [rpcMeta[@"taskType"] isKindOfClass:NSString.class] ? rpcMeta[@"taskType"] : @"";
+                    NSString *fbTitle = [rpcMeta[@"title"] isKindOfClass:NSString.class] ? rpcMeta[@"title"] : (gCurrentExecutingTaskTitle ?: @"");
+                    if ((!fbScene.length || !fbTaskType.length) && resolvedKey.length) {
+                        NSRange colonRange = [resolvedKey rangeOfString:@":"];
+                        if (colonRange.location != NSNotFound && colonRange.location > 0 && colonRange.location + 1 < resolvedKey.length) {
+                            if (!fbScene.length) fbScene = [resolvedKey substringToIndex:colonRange.location];
+                            if (!fbTaskType.length) fbTaskType = [resolvedKey substringFromIndex:colonRange.location + 1];
+                        }
+                    }
+                    if (fbScene.length && fbTaskType.length) {
+                        NSLog(@"[AntForestPort] 任务中心：%@ 收到 %@，自动回退 requestType=RPC 重试一次", resolvedKey, resCode.length ? resCode : resDesc);
+                        [self finishVitalityTaskWithFallbackRequestType:@"RPC" taskType:fbTaskType sceneCode:fbScene taskTitle:fbTitle];
+                        return;
+                    }
+                }
             }
             NSString *moduleTag = ([resolvedKey containsString:@"FARM"] || [resolvedKey containsString:@"ORCHARD"]) ? @"芭芭农场" : (([resolvedKey containsString:@"DRAW"] || [resolvedKey containsString:@"LOTTERY"]) ? @"森林寻宝" : (([resolvedKey containsString:@"MONOPOLY"] || [resolvedKey containsString:@"HSDWY"]) ? @"新版保护地" : (([resolvedKey containsString:@"RESCUE"] || [resolvedKey containsString:@"OCEAN"]) ? @"神奇海洋" : ([resolvedKey containsString:@"AIFISH"] ? @"AI摸鱼" : (([resolvedKey containsString:@"ANTDODO"] || [resolvedKey containsString:@"DODO"]) ? @"神奇物种" : @"领奖励")))));
             BOOL alreadyFailed = NO;
@@ -8067,7 +8282,9 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 }
             }
             if (!alreadyFailed) {
-                NSString *displayTitle = (gCurrentExecutingTaskTitle.length && ![gCurrentExecutingTaskTitle containsString:@"#"]) ? [NSString stringWithFormat:@"“%@”", gCurrentExecutingTaskTitle] : @"当前任务";
+                NSString *metaTitle = [rpcMeta[@"title"] isKindOfClass:NSString.class] ? rpcMeta[@"title"] : @"";
+                NSString *candidateTitle = metaTitle.length ? metaTitle : gCurrentExecutingTaskTitle;
+                NSString *displayTitle = (candidateTitle.length && ![candidateTitle containsString:@"#"]) ? [NSString stringWithFormat:@"“%@”", candidateTitle] : @"当前任务";
                 [self recordStage:[NSString stringWithFormat:@"%@：%@需手动交互完成，已自动跳过", moduleTag, displayTitle]];
             }
         }
@@ -12991,7 +13208,7 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
                                 @"bizType": @"MASTER",
                                 @"finishBusinessInfo": @{@"bizType": @"MASTER"},
                                 @"outBizNo": adOutBiz2,
-                                @"requestType": @"RPC",
+                                @"requestType": @"H5",
                                 @"sceneCode": sceneCode,
                                 @"source": @"ADBASICLIB",
                                 @"taskType": parsedType,
@@ -13919,8 +14136,8 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
             (data[@"currentLevel"] != nil && data[@"taskProgress"] != nil)) {
             return;
         }
-        if ([cbIdFarm hasPrefix:@"rpc_af_farm_ogfin_"]) {
-            // 后台双通道补发的 OpenGreen finishTask 回包无需走列表解析
+        if ([cbIdFarm hasPrefix:@"rpc_af_farm_ogfin_"] || [cbIdFarm hasPrefix:@"rpc_af_farm_fin_"] || [cbIdFarm hasPrefix:@"rpc_af_farm_drawfin_"]) {
+            // 后台双通道/抽抽乐发送的 finishTask 回包无需走列表解析
             return;
         }
         if ([cbIdFarm hasPrefix:@"rpc_af_farm_trigger_"] || [cbIdFarm hasPrefix:@"rpc_af_farm_ogrcv_"]) {

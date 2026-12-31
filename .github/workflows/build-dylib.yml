@@ -1,0 +1,44 @@
+name: Build AntForestPort Dylibs
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'build/**'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode and iOS SDK info
+        run: |
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Run path verification tests
+        run: make test
+
+      - name: Build universal arm64 + arm64e dylibs
+        run: DEVELOPER_DIR="$(xcode-select -p)" make
+
+      - name: Verify dylib architectures
+        run: |
+          ls -lh build/AntForestPort-v3.3.3.dylib build/AntForestPort-v3.3.3-iOS14.dylib
+          file build/AntForestPort-v3.3.3.dylib build/AntForestPort-v3.3.3-iOS14.dylib
+          lipo -info build/AntForestPort-v3.3.3.dylib build/AntForestPort-v3.3.3-iOS14.dylib
+
+      - name: Upload built dylib artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: AntForestPort-v3.3.3-dylibs
+          path: |
+            build/AntForestPort-v3.3.3.dylib
+            build/AntForestPort-v3.3.3-iOS14.dylib
+          if-no-files-found: error
