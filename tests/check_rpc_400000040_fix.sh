@@ -31,9 +31,21 @@ if sed -n '/^-(void)receiveVitalityTaskAward:/,/^-(void)receiveOceanTaskAward:/p
     exit 1
 fi
 
-echo "[5/5] Checking one-time daily failed cache reset migration and farm finish guard..."
+echo "[5/6] Checking one-time daily failed cache reset migration and farm finish guard..."
 grep -Fq 'vitality_failed_reset_v333_rpc_h5_fix1' "$source_file"
 grep -Fq '[cbIdFarm hasPrefix:@"rpc_af_farm_fin_"]' "$source_file"
 grep -Fq '[cbIdFarm hasPrefix:@"rpc_af_farm_drawfin_"]' "$source_file"
 
-echo "PASS: All RPC 400000040 / H5 fallback / callbackId isolation checks passed!"
+echo "[6/6] Checking structured task diagnostic probe and file export..."
+header_file="$(dirname "$0")/../antforest/AntForestManager.h"
+entry_file="$(dirname "$0")/../PortEntry.m"
+grep -Fq 'enableTaskDiagProbe' "$header_file"
+grep -Fq 'recordTaskSkipModule:' "$source_file"
+grep -Fq 'recordTaskRpcDiag:' "$source_file"
+grep -Fq 'resetDailyFailedTasksAndRescan' "$source_file"
+grep -Fq 'afSanitizeDiagText' "$source_file"
+grep -Fq 'AntForestTaskDiag.log' "$source_file"
+grep -Fq 'UIActivityViewController' "$entry_file"
+grep -Fq 'toggleTaskDiagProbe:' "$entry_file"
+
+echo "PASS: All RPC 400000040 / H5 fallback / diag probe checks passed!"

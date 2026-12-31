@@ -2562,7 +2562,10 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     UIButton *ecoLife = [self settingsButtonWithTitle:@"光盘行动与绿色打卡" detail:@"森林首页后台自动绿色打卡与光盘行动（首次需手动光盘打卡1次缓存照片ID）" icon:@"fork.knife.circle.fill" action:nil];
     UISwitch *ecoLifeSwitch = [[UISwitch alloc] init]; ecoLifeSwitch.on = AntForestManager.sharedInstance.enableAutoEcoLife; ecoLifeSwitch.translatesAutoresizingMaskIntoConstraints = NO; [ecoLifeSwitch addTarget:self action:@selector(toggleAutoEcoLife:) forControlEvents:UIControlEventValueChanged]; [ecoLife addSubview:ecoLifeSwitch];
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:revive]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorHire]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife];
+    UIButton *taskDiag = [self settingsButtonWithTitle:@"任务诊断探针" detail:@"记录被跳过任务明细与 RPC 失败回包（自动脱敏，右上角可一键导出 .log）" icon:@"doc.text.magnifyingglass" action:nil];
+    UISwitch *taskDiagSwitch = [[UISwitch alloc] init]; taskDiagSwitch.on = AntForestManager.sharedInstance.enableTaskDiagProbe; taskDiagSwitch.translatesAutoresizingMaskIntoConstraints = NO; [taskDiagSwitch addTarget:self action:@selector(toggleTaskDiagProbe:) forControlEvents:UIControlEventValueChanged]; [taskDiag addSubview:taskDiagSwitch];
+    
+    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:revive]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorHire]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:taskDiag];
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -2590,7 +2593,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [manorHire.topAnchor constraintEqualToAnchor:manorTasks.bottomAnchor constant:12], [manorHire.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [manorHire.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [manorHire.heightAnchor constraintEqualToConstant:70],
         [patrolNew.topAnchor constraintEqualToAnchor:manorHire.bottomAnchor constant:12], [patrolNew.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [patrolNew.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [patrolNew.heightAnchor constraintEqualToConstant:70],
         [ecoLife.topAnchor constraintEqualToAnchor:patrolNew.bottomAnchor constant:12], [ecoLife.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [ecoLife.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [ecoLife.heightAnchor constraintEqualToConstant:70],
-        [ecoLife.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
+        [taskDiag.topAnchor constraintEqualToAnchor:ecoLife.bottomAnchor constant:12], [taskDiag.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [taskDiag.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [taskDiag.heightAnchor constraintEqualToConstant:70],
+        [taskDiag.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
         
         [reviveSwitch.trailingAnchor constraintEqualToAnchor:revive.trailingAnchor constant:-18], [reviveSwitch.centerYAnchor constraintEqualToAnchor:revive.centerYAnchor],
         [earnSwitch.trailingAnchor constraintEqualToAnchor:earn.trailingAnchor constant:-18], [earnSwitch.centerYAnchor constraintEqualToAnchor:earn.centerYAnchor],
@@ -2604,6 +2608,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [manorTasksSwitch.trailingAnchor constraintEqualToAnchor:manorTasks.trailingAnchor constant:-18], [manorTasksSwitch.centerYAnchor constraintEqualToAnchor:manorTasks.centerYAnchor],
         [patrolNewSwitch.trailingAnchor constraintEqualToAnchor:patrolNew.trailingAnchor constant:-18], [patrolNewSwitch.centerYAnchor constraintEqualToAnchor:patrolNew.centerYAnchor],
         [ecoLifeSwitch.trailingAnchor constraintEqualToAnchor:ecoLife.trailingAnchor constant:-18], [ecoLifeSwitch.centerYAnchor constraintEqualToAnchor:ecoLife.centerYAnchor],
+        [taskDiagSwitch.trailingAnchor constraintEqualToAnchor:taskDiag.trailingAnchor constant:-18], [taskDiagSwitch.centerYAnchor constraintEqualToAnchor:taskDiag.centerYAnchor],
     ]];
 }
 
@@ -2759,6 +2764,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 - (void)toggleAutoManor:(UISwitch *)sender { AntForestManager.sharedInstance.enableAutoManor = sender.on; [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableAutoManor"]; [AntForestManager.sharedInstance recordStage:[NSString stringWithFormat:@"蚂蚁庄园 · 功能已%@", sender.on ? @"开启" : @"关闭"]]; }
 - (void)toggleAutoPatrolNew:(UISwitch *)sender { AntForestManager.sharedInstance.enableAutoPatrolNew = sender.on; [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableAutoPatrolNew"]; [AntForestManager.sharedInstance recordStage:[NSString stringWithFormat:@"新版保护地（大富翁） · 功能已%@", sender.on ? @"开启" : @"关闭"]]; }
 - (void)toggleAutoEcoLife:(UISwitch *)sender { AntForestManager.sharedInstance.enableAutoEcoLife = sender.on; [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableAutoEcoLife"]; [AntForestManager.sharedInstance recordStage:[NSString stringWithFormat:@"光盘行动与绿色打卡 · 功能已%@", sender.on ? @"开启" : @"关闭"]]; }
+- (void)toggleTaskDiagProbe:(UISwitch *)sender { AntForestManager.sharedInstance.enableTaskDiagProbe = sender.on; [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableTaskDiagProbe"]; [AntForestManager.sharedInstance recordStage:[NSString stringWithFormat:@"任务诊断探针 · 已%@", sender.on ? @"开启（记录跳过与 RPC 失败明细）" : @"关闭"]]; }
 - (void)showChangelog {
     AntForestChangelogPanel *panel = [[AntForestChangelogPanel alloc] init];
     [self.navigationController pushViewController:panel animated:YES];
@@ -3193,6 +3199,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [manager.logRecord removeAllObjects];
         [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"logRecord"];
         [manager clearProbeLogs];
+        [manager clearTaskDiagLogs];
         [self refresh];
     }]];
     
@@ -3201,6 +3208,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [manager.logRecord removeAllObjects];
         [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"logRecord"];
         [manager clearProbeLogs];
+        [manager clearTaskDiagLogs];
         manager.todayCollectedEnergy = 0;
         manager.totalCollectedEnergy = 0;
         [[NSUserDefaults standardUserDefaults] setInteger:0 forKey:@"todayCollectedEnergy"];
@@ -3218,7 +3226,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)copyDiagnosticLogs:(UIButton *)sender {
+- (NSString *)buildFullDiagnosticReportText {
     AntForestManager *manager = AntForestManager.sharedInstance;
     [manager checkAndResetTodayEnergyIfNeeded];
     NSArray *logs = manager.logRecord.reverseObjectEnumerator.allObjects;
@@ -3226,9 +3234,10 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         return log.length > 0 && ![log containsString:@"[Diag]"] && ![log containsString:@"诊断 ·"];
     }];
     NSArray *records = [logs filteredArrayUsingPredicate:predicate];
+    NSArray *taskDiags = manager.taskDiagRecords;
     NSString *rewardDesc = manager.enableAutoRewardTasks ? [NSString stringWithFormat:@"开（每日 %@）", manager.rewardTaskStartTime ?: @"07:00"] : @"关";
-    NSString *header = [NSString stringWithFormat:@"AntForestPort-Ocean 收取日志（v3.3.3）\n导出时间：%@\n配置：收取好友能量=%@，收取自己=%@，收取节奏=%@，自动能量雨=%@，赚能量（打地鼠玩法）=%@，神奇海洋清理=%@，神奇海洋任务=%@，领奖励与森林寻宝=%@，AI摸鱼=%@，神奇物种任务=%@，芭芭农场做任务集肥料=%@，金豆夺宝=%@，蚂蚁庄园=%@，庄园雇佣小鸡=%@，新版保护地（大富翁）=%@，光盘与绿色打卡=%@，自动复活好友过期能量=%@，后台循环=%@，循环间隔=%ld 秒，定时收取=%@，打开蚂蚁森林自动浇水=%@，定时自动浇水=%@（%ld g，%lu 位好友），步数模拟=%@\n统计：今日=%ld g，累计=%ld g，日志条目=%lu\n\n",
-                      getCurrentDateTimeString(), manager.enableAutoCollect ? @"开" : @"关", manager.enableSelfCollect ? @"开" : @"关", (manager.collectSpeedMode == 2 ? @"极速" : (manager.collectSpeedMode == 1 ? @"均衡" : @"安全")), manager.enableAutoRain ? @"开" : @"关", manager.enableAutoEarn ? @"开" : @"关", manager.enableCleanOcean ? @"开" : @"关", manager.enableAutoOceanTasks ? @"开" : @"关", rewardDesc, manager.enableAutoAIFish ? @"开" : @"关", manager.enableAutoDodoTasks ? @"开" : @"关", manager.enableAutoFarmTasks ? @"开" : @"关", manager.enableAutoGoldenBean ? @"开" : @"关", manager.enableAutoManor ? @"开" : @"关", manager.enableManorHire ? @"开" : @"关", manager.enableAutoPatrolNew ? @"开" : @"关", manager.enableAutoEcoLife ? @"开" : @"关", manager.enableAutoRevive ? @"开" : @"关", manager.enableBackgroundLoop ? @"开" : @"关", (long)manager.collectInterval, manager.enableScheduledCollect ? @"开" : @"关", manager.enableWaterOnLaunch ? @"开" : @"关", manager.enableAutoWater ? @"开" : @"关", (long)manager.waterGrams, (unsigned long)manager.waterFriendIds.count, AFStepSimulator.shared.enabled ? @"开" : @"关", (long)manager.todayCollectedEnergy, (long)manager.totalCollectedEnergy, (unsigned long)records.count];
+    NSString *header = [NSString stringWithFormat:@"AntForestPort-Ocean 收取日志（v3.3.3）\n导出时间：%@\n配置：收取好友能量=%@，收取自己=%@，收取节奏=%@，自动能量雨=%@，赚能量（打地鼠玩法）=%@，神奇海洋清理=%@，神奇海洋任务=%@，领奖励与森林寻宝=%@，AI摸鱼=%@，神奇物种任务=%@，芭芭农场做任务集肥料=%@，金豆夺宝=%@，蚂蚁庄园=%@，庄园雇佣小鸡=%@，新版保护地（大富翁）=%@，光盘与绿色打卡=%@，任务诊断探针=%@，自动复活好友过期能量=%@，后台循环=%@，循环间隔=%ld 秒，定时收取=%@，打开蚂蚁森林自动浇水=%@，定时自动浇水=%@（%ld g，%lu 位好友），步数模拟=%@\n统计：今日=%ld g，累计=%ld g，常规日志=%lu，任务诊断=%lu\n\n",
+                      getCurrentDateTimeString(), manager.enableAutoCollect ? @"开" : @"关", manager.enableSelfCollect ? @"开" : @"关", (manager.collectSpeedMode == 2 ? @"极速" : (manager.collectSpeedMode == 1 ? @"均衡" : @"安全")), manager.enableAutoRain ? @"开" : @"关", manager.enableAutoEarn ? @"开" : @"关", manager.enableCleanOcean ? @"开" : @"关", manager.enableAutoOceanTasks ? @"开" : @"关", rewardDesc, manager.enableAutoAIFish ? @"开" : @"关", manager.enableAutoDodoTasks ? @"开" : @"关", manager.enableAutoFarmTasks ? @"开" : @"关", manager.enableAutoGoldenBean ? @"开" : @"关", manager.enableAutoManor ? @"开" : @"关", manager.enableManorHire ? @"开" : @"关", manager.enableAutoPatrolNew ? @"开" : @"关", manager.enableAutoEcoLife ? @"开" : @"关", manager.enableTaskDiagProbe ? @"开" : @"关", manager.enableAutoRevive ? @"开" : @"关", manager.enableBackgroundLoop ? @"开" : @"关", (long)manager.collectInterval, manager.enableScheduledCollect ? @"开" : @"关", manager.enableWaterOnLaunch ? @"开" : @"关", manager.enableAutoWater ? @"开" : @"关", (long)manager.waterGrams, (unsigned long)manager.waterFriendIds.count, AFStepSimulator.shared.enabled ? @"开" : @"关", (long)manager.todayCollectedEnergy, (long)manager.totalCollectedEnergy, (unsigned long)records.count, (unsigned long)taskDiags.count];
     NSMutableString *fullOutput = [NSMutableString stringWithString:header];
     if (records.count) {
         [fullOutput appendString:[records componentsJoinedByString:@"\n\n"]];
@@ -3236,17 +3245,67 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [fullOutput appendString:@"没有常规收取日志\n"];
     }
     
-    NSArray *probes = manager.probeRecords;
-    if (probes.count) {
-        [fullOutput appendFormat:@"\n\n========================================\n📋 全量抓包探针数据（共 %lu 条）\n========================================\n\n", (unsigned long)probes.count];
-        [fullOutput appendString:[probes componentsJoinedByString:@"\n\n"]];
+    if (taskDiags.count) {
+        [fullOutput appendFormat:@"\n\n========================================\n结构化任务诊断探针（共 %lu 条，已自动脱敏）\n========================================\n\n", (unsigned long)taskDiags.count];
+        [fullOutput appendString:[taskDiags componentsJoinedByString:@"\n"]];
+    } else {
+        [fullOutput appendFormat:@"\n\n========================================\n结构化任务诊断探针（共 0 条，当前开关：%@）\n========================================\n", manager.enableTaskDiagProbe ? @"开" : @"关"];
     }
     
-    UIPasteboard.generalPasteboard.string = fullOutput;
-    [sender setImage:[UIImage systemImageNamed:@"checkmark"] forState:UIControlStateNormal];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [sender setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
-    });
+    NSArray *probes = manager.probeRecords;
+    if (probes.count) {
+        [fullOutput appendFormat:@"\n\n========================================\n全量抓包探针数据（共 %lu 条）\n========================================\n\n", (unsigned long)probes.count];
+        [fullOutput appendString:[probes componentsJoinedByString:@"\n\n"]];
+    }
+    return fullOutput;
+}
+
+- (void)copyDiagnosticLogs:(UIButton *)sender {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"日志导出与诊断" message:@"导出文件已自动脱敏（隐藏完整 userId 与 token）" preferredStyle:UIAlertControllerStyleActionSheet];
+    
+    [sheet addAction:[UIAlertAction actionWithTitle:@"导出诊断日志文件（.log）" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        NSString *fullOutput = [self buildFullDiagnosticReportText];
+        NSString *ts = [[getCurrentDateTimeString() stringByReplacingOccurrencesOfString:@"-" withString:@""] stringByReplacingOccurrencesOfString:@":" withString:@""];
+        ts = [ts stringByReplacingOccurrencesOfString:@" " withString:@"_"];
+        NSString *fileName = [NSString stringWithFormat:@"AntForestDiag_%@.log", ts.length ? ts : @"latest"];
+        NSString *filePath = [NSTemporaryDirectory() stringByAppendingPathComponent:fileName];
+        NSError *writeErr = nil;
+        BOOL ok = [fullOutput writeToFile:filePath atomically:YES encoding:NSUTF8StringEncoding error:&writeErr];
+        if (!ok) {
+            UIAlertController *errAlert = [UIAlertController alertControllerWithTitle:@"导出失败" message:(writeErr.localizedDescription ?: @"写入临时日志文件失败") preferredStyle:UIAlertControllerStyleAlert];
+            [errAlert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:errAlert animated:YES completion:nil];
+            return;
+        }
+        NSURL *fileURL = [NSURL fileURLWithPath:filePath];
+        UIActivityViewController *activity = [[UIActivityViewController alloc] initWithActivityItems:@[fileURL] applicationActivities:nil];
+        if (activity.popoverPresentationController) {
+            activity.popoverPresentationController.sourceView = sender ?: self.view;
+            activity.popoverPresentationController.sourceRect = sender ? sender.bounds : CGRectMake(self.view.bounds.size.width / 2, self.view.bounds.size.height / 2, 1, 1);
+        }
+        [self presentViewController:activity animated:YES completion:nil];
+    }]];
+    
+    [sheet addAction:[UIAlertAction actionWithTitle:@"复制常规日志" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        UIPasteboard.generalPasteboard.string = [self buildFullDiagnosticReportText];
+        [sender setImage:[UIImage systemImageNamed:@"checkmark"] forState:UIControlStateNormal];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [sender setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
+        });
+    }]];
+    
+    [sheet addAction:[UIAlertAction actionWithTitle:@"清空当日失败缓存并重扫" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
+        [AntForestManager.sharedInstance resetDailyFailedTasksAndRescan];
+        [self refresh];
+    }]];
+    
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    
+    if (sheet.popoverPresentationController) {
+        sheet.popoverPresentationController.sourceView = sender ?: self.view;
+        sheet.popoverPresentationController.sourceRect = sender ? sender.bounds : CGRectMake(self.view.bounds.size.width / 2, self.view.bounds.size.height / 2, 1, 1);
+    }
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
@@ -3541,6 +3600,7 @@ static void initializeManager(void) {
     manager.enableAutoPatrol = NO;
     manager.enableAutoPatrolNew = [defaults objectForKey:@"enableAutoPatrolNew"] ? [defaults boolForKey:@"enableAutoPatrolNew"] : YES;
     manager.enableAutoEcoLife = [defaults objectForKey:@"enableAutoEcoLife"] ? [defaults boolForKey:@"enableAutoEcoLife"] : YES;
+    manager.enableTaskDiagProbe = [defaults objectForKey:@"enableTaskDiagProbe"] ? [defaults boolForKey:@"enableTaskDiagProbe"] : YES;
     manager.enableBackgroundLoop = [defaults objectForKey:@"enableBackgroundLoop"] ? [defaults boolForKey:@"enableBackgroundLoop"] : YES;
     manager.enableScheduledCollect = [defaults boolForKey:@"enableScheduledCollect"];
     manager.scheduledTimes = [defaults arrayForKey:@"scheduledCollectTimes"] ?: @[];

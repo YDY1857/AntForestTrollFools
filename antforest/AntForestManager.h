@@ -88,6 +88,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (assign, nonatomic) BOOL enableAutoGoldenBean; // 金豆夺宝（零消耗自动攒支金豆并联动农场抽抽乐）
 @property (assign, nonatomic) BOOL enableAutoManor; // 蚂蚁庄园全自动日常（签到、小课堂答题、领饲料、喂小鸡与收肥料）
 @property (assign, nonatomic) BOOL enableAutoEcoLife; // 光盘行动与绿色生活打卡（森林首页后台纯 RPC）
+@property (assign, nonatomic) BOOL enableTaskDiagProbe; // 任务诊断探针（记录跳过明细与 RPC 失败回包，自动脱敏）
 @property (nonatomic, weak) id manorBridge; // 蚂蚁庄园 H5 Bridge
 @property (nonatomic, copy) NSString *manorH5Url; // 蚂蚁庄园当前 URL
 @property (nonatomic, copy) NSString *lastManorFarmId; // 庄园 ID
@@ -198,6 +199,12 @@ NS_ASSUME_NONNULL_BEGIN
 -(void)recordProbeLog:(NSString *)log;
 -(void)clearProbeLogs;
 @property (nonatomic, readonly) NSArray<NSString *> *probeRecords;
+-(void)recordTaskDiag:(NSString *)entry;
+-(void)recordTaskSkipModule:(NSString *)module sceneCode:(NSString *)sceneCode taskType:(NSString *)taskType title:(NSString *)title status:(NSString *)status playType:(NSString *)playType reason:(NSString *)reason jumpUrl:(NSString *)jumpUrl;
+-(void)recordTaskRpcDiag:(NSString *)phase callbackId:(NSString *)cbId opType:(NSString *)opType reqType:(NSString *)reqType taskKey:(NSString *)taskKey code:(NSString *)code desc:(NSString *)desc extra:(NSString *)extra;
+-(void)clearTaskDiagLogs;
+-(void)resetDailyFailedTasksAndRescan;
+@property (nonatomic, readonly) NSArray<NSString *> *taskDiagRecords;
 
 // 任务中心：自动签到与领奖励
 -(void)queryVitalityTaskList;

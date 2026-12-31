@@ -1543,6 +1543,192 @@ static BOOL isNoiseProbeLog(NSString *log) {
 #endif
 }
 
+static NSMutableArray<NSString *> *sTaskDiagLogs = nil;
+static NSMutableDictionary<NSString *, NSNumber *> *sTaskDiagDedupMap = nil;
+static const NSUInteger kMaxTaskDiagLogs = 1500;
+static const unsigned long long kMaxTaskDiagFileBytes = 2ULL * 1024ULL * 1024ULL;
+static const NSUInteger kTaskDiagTrimKeepBytes = 512U * 1024U;
+
+static NSObject *afTaskDiagLock(void) {
+    static NSObject *sLock = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        sLock = [[NSObject alloc] init];
+    });
+    return sLock;
+}
+
+static dispatch_queue_t afTaskDiagIOQueue(void) {
+    static dispatch_queue_t sQueue = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        sQueue = dispatch_queue_create("com.antforest.taskDiagIO", DISPATCH_QUEUE_SERIAL);
+    });
+    return sQueue;
+}
+
+static NSString *afTaskDiagFilePath(void) {
+    NSString *docPath = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    return [docPath stringByAppendingPathComponent:@"AntForestTaskDiag.log"];
+}
+
+static NSString *afSanitizeDiagText(NSString *raw) {
+    if (![raw isKindOfClass:NSString.class] || !raw.length) return @"";
+    NSString *result = raw;
+    @try {
+        static NSRegularExpression *uidRegex = nil;
+        static NSRegularExpression *querySecretRegex = nil;
+        static NSRegularExpression *jsonSecretRegex = nil;
+        static dispatch_once_t onceToken;
+        dispatch_once(&onceToken, ^{
+            uidRegex = [NSRegularExpression regularExpressionWithPattern:@"(2088\\d{8})(\\d{4})" options:0 error:nil];
+            querySecretRegex = [NSRegularExpression regularExpressionWithPattern:@"([?&](?:userToken|tToken|third_token|user_token|accessToken|cookie|sessionId|sign)=)[^&#\\s]+" options:NSRegularExpressionCaseInsensitive error:nil];
+            jsonSecretRegex = [NSRegularExpression regularExpressionWithPattern:@"(\"(?:userToken|tToken|third_token|user_token|accessToken|cookie|sessionId|sign)\"\\s*:\\s*\")[^\"]*(\")" options:NSRegularExpressionCaseInsensitive error:nil];
+        });
+        if (uidRegex) {
+            result = [uidRegex stringByReplacingMatchesInString:result options:0 range:NSMakeRange(0, result.length) withTemplate:@"2088********$2"];
+        }
+        if (querySecretRegex) {
+            result = [querySecretRegex stringByReplacingMatchesInString:result options:0 range:NSMakeRange(0, result.length) withTemplate:@"$1<REDACTED>"];
+        }
+        if (jsonSecretRegex) {
+            result = [jsonSecretRegex stringByReplacingMatchesInString:result options:0 range:NSMakeRange(0, result.length) withTemplate:@"$1<REDACTED>$2"];
+        }
+    } @catch (NSException *e) {}
+    result = [result stringByReplacingOccurrencesOfString:@"\r" withString:@" "];
+    result = [result stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+    return result;
+}
+
+static NSString *afSanitizeJumpUrl(NSString *url) {
+    if (![url isKindOfClass:NSString.class] || !url.length) return @"-";
+    NSString *clean = afSanitizeDiagText(url);
+    @try {
+        NSURLComponents *comps = [NSURLComponents componentsWithString:clean];
+        if (comps && comps.scheme.length && comps.host.length) {
+            NSMutableArray<NSString *> *kept = [NSMutableArray array];
+            NSSet<NSString *> *allow = [NSSet setWithArray:@[@"appId", @"sceneCode", @"iepTaskType", @"iepTaskSceneCode", @"jumpAction"]];
+            for (NSURLQueryItem *qi in comps.queryItems) {
+                if ([allow containsObject:qi.name] && qi.value.length) {
+                    NSString *val = qi.value.length > 48 ? [qi.value substringToIndex:48] : qi.value;
+                    [kept addObject:[NSString stringWithFormat:@"%@=%@", qi.name, afSanitizeDiagText(val)]];
+                }
+            }
+            NSString *base = [NSString stringWithFormat:@"%@://%@%@", comps.scheme, comps.host, comps.path ?: @""];
+            clean = kept.count ? [NSString stringWithFormat:@"%@?%@", base, [kept componentsJoinedByString:@"&"]] : base;
+        }
+    } @catch (NSException *e) {}
+    if (clean.length > 180) {
+        clean = [[clean substringToIndex:180] stringByAppendingString:@"..."];
+    }
+    return clean.length ? clean : @"-";
+}
+
+- (void)recordTaskDiag:(NSString *)entry {
+    if (!self.enableTaskDiagProbe || !entry.length) return;
+    NSString *timeStr = getCurrentDateTimeString();
+    NSString *cleanEntry = afSanitizeDiagText(entry);
+    NSString *line = [NSString stringWithFormat:@"[%@] %@", timeStr, cleanEntry];
+    @synchronized (afTaskDiagLock()) {
+        if (!sTaskDiagLogs) sTaskDiagLogs = [NSMutableArray array];
+        [sTaskDiagLogs addObject:line];
+        if (sTaskDiagLogs.count > kMaxTaskDiagLogs) {
+            [sTaskDiagLogs removeObjectsInRange:NSMakeRange(0, sTaskDiagLogs.count - kMaxTaskDiagLogs)];
+        }
+    }
+    dispatch_async(afTaskDiagIOQueue(), ^{
+        @try {
+            NSString *filePath = afTaskDiagFilePath();
+            if (!filePath.length) return;
+            NSFileManager *fm = [NSFileManager defaultManager];
+            if (![fm fileExistsAtPath:filePath]) {
+                [fm createFileAtPath:filePath contents:nil attributes:nil];
+            }
+            NSDictionary *attrs = [fm attributesOfItemAtPath:filePath error:nil];
+            unsigned long long fileSize = [attrs fileSize];
+            if (fileSize > kMaxTaskDiagFileBytes) {
+                NSData *allData = [NSData dataWithContentsOfFile:filePath];
+                if (allData.length > kTaskDiagTrimKeepBytes) {
+                    NSData *tail = [allData subdataWithRange:NSMakeRange(allData.length - kTaskDiagTrimKeepBytes, kTaskDiagTrimKeepBytes)];
+                    [tail writeToFile:filePath atomically:YES];
+                }
+            }
+            NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:filePath];
+            if (handle) {
+                [handle seekToEndOfFile];
+                NSData *lineData = [[line stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
+                if (lineData) [handle writeData:lineData];
+                [handle closeFile];
+            }
+        } @catch (NSException *e) {}
+    });
+}
+
+- (void)recordTaskSkipModule:(NSString *)module sceneCode:(NSString *)sceneCode taskType:(NSString *)taskType title:(NSString *)title status:(NSString *)status playType:(NSString *)playType reason:(NSString *)reason jumpUrl:(NSString *)jumpUrl {
+    if (!self.enableTaskDiagProbe) return;
+    NSString *modS = module.length ? module : @"-";
+    NSString *scS = sceneCode.length ? sceneCode : @"-";
+    NSString *ttS = taskType.length ? taskType : @"-";
+    NSString *rsS = reason.length ? reason : @"-";
+    NSString *dedupKey = [NSString stringWithFormat:@"%@|%@|%@|%@", modS, scS, ttS, rsS];
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    @synchronized (afTaskDiagLock()) {
+        if (!sTaskDiagDedupMap) sTaskDiagDedupMap = [NSMutableDictionary dictionary];
+        NSTimeInterval lastAt = [sTaskDiagDedupMap[dedupKey] doubleValue];
+        if (lastAt > 0 && (now - lastAt < 60.0)) return;
+        if (sTaskDiagDedupMap.count > 400) [sTaskDiagDedupMap removeAllObjects];
+        sTaskDiagDedupMap[dedupKey] = @(now);
+    }
+    NSString *line = [NSString stringWithFormat:@"[SKIP] mod=%@ | scene=%@ | type=%@ | title=%@ | status=%@ | play=%@ | reason=%@ | url=%@",
+                      modS, scS, ttS, title.length ? title : @"-", status.length ? status : @"-",
+                      playType.length ? playType : @"-", rsS, afSanitizeJumpUrl(jumpUrl)];
+    [self recordTaskDiag:line];
+}
+
+- (void)recordTaskRpcDiag:(NSString *)phase callbackId:(NSString *)cbId opType:(NSString *)opType reqType:(NSString *)reqType taskKey:(NSString *)taskKey code:(NSString *)code desc:(NSString *)desc extra:(NSString *)extra {
+    if (!self.enableTaskDiagProbe) return;
+    NSString *line = [NSString stringWithFormat:@"[RPC] phase=%@ | cb=%@ | op=%@ | req=%@ | key=%@ | code=%@ | desc=%@ | extra=%@",
+                      phase.length ? phase : @"-", cbId.length ? cbId : @"-", opType.length ? opType : @"-",
+                      reqType.length ? reqType : @"-", taskKey.length ? taskKey : @"-",
+                      code.length ? code : @"-", desc.length ? desc : @"-", extra.length ? extra : @"-"];
+    [self recordTaskDiag:line];
+}
+
+- (void)clearTaskDiagLogs {
+    @synchronized (afTaskDiagLock()) {
+        [sTaskDiagLogs removeAllObjects];
+        [sTaskDiagDedupMap removeAllObjects];
+    }
+    dispatch_async(afTaskDiagIOQueue(), ^{
+        @try {
+            [[NSFileManager defaultManager] removeItemAtPath:afTaskDiagFilePath() error:nil];
+        } @catch (NSException *e) {}
+    });
+}
+
+- (NSArray<NSString *> *)taskDiagRecords {
+    @synchronized (afTaskDiagLock()) {
+        if (sTaskDiagLogs.count > 0) {
+            return [sTaskDiagLogs copy];
+        }
+    }
+    @try {
+        NSString *filePath = afTaskDiagFilePath();
+        if ([[NSFileManager defaultManager] fileExistsAtPath:filePath]) {
+            NSString *content = [NSString stringWithContentsOfFile:filePath encoding:NSUTF8StringEncoding error:nil];
+            if (content.length) {
+                NSMutableArray<NSString *> *res = [NSMutableArray array];
+                for (NSString *l in [content componentsSeparatedByString:@"\n"]) {
+                    NSString *trim = [l stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                    if (trim.length) [res addObject:trim];
+                }
+                return res;
+            }
+        }
+    } @catch (NSException *e) {}
+    return @[];
+}
+
 static dispatch_source_t sBackgroundPulseTimer = nil;
 
 -(void)ensureBackgroundPulseTimer {
@@ -8071,6 +8257,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             BOOL isSuccess = [resCode isEqualToString:@"100000000"] || [resCode isEqualToString:@"1000"] || [resCode isEqualToString:@"SUCCESS"] || [data[@"success"] boolValue] || [args[@"success"] boolValue] || [resDesc containsString:@"处理成功"] || [resDesc containsString:@"成功"];
             if (!isSuccess && ![resCode isEqualToString:@"400000040"] && resCode.length) {
                 NSLog(@"[AntForestPort] 领奖励·执行回包：%@ (code=%@, desc=%@)", opType, resCode ?: @"-", resDesc ?: @"-");
+                [self recordTaskRpcDiag:@"EXEC_ERR" callbackId:dodoRespId opType:opType reqType:rpcMeta[@"reqType"] taskKey:resolvedKey code:resCode desc:resDesc extra:gCurrentExecutingTaskTitle];
             }
         }
         
@@ -8206,6 +8393,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 if (now - lastErrLogTime > 4.0) {
                     lastErrLogTime = now;
                     NSLog(@"[AntForestPort] 任务中心：服务端提示开小差/繁忙（3000/999），已自动暂停当前重试防风控");
+                    [self recordTaskRpcDiag:@"RATE_LIMIT" callbackId:dodoRespId opType:opType reqType:rpcMeta[@"reqType"] taskKey:resolvedKey code:resCode desc:resDesc extra:gCurrentExecutingTaskTitle];
                 }
             }
         } else if ([resCode isEqualToString:@"400000040"] || [resDesc containsString:@"不支持rpc调用"] || [resCode isEqualToString:@"400000001"] || [resDesc containsString:@"任务全局配置不存在"]) {
@@ -8224,6 +8412,8 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                                               ((sLastLegacyAntiepRpcSentAt > 0 && (nowErrAt - sLastLegacyAntiepRpcSentAt < 2.5)) ||
                                                (sLastApplyTaskRpcSentAt > 0 && (nowErrAt - sLastApplyTaskRpcSentAt < 2.5))));
             if (isLegacyAntiepRpc || isApplyRpc || isDaoliuTaskKey || isAmbiguousRecentNonFatal) {
+                NSString *ignoreReason = isLegacyAntiepRpc ? @"legacy" : (isApplyRpc ? @"apply" : (isDaoliuTaskKey ? @"daoliu" : @"shortWin"));
+                [self recordTaskRpcDiag:@"IGNORE_NONFATAL" callbackId:dodoRespId opType:opType reqType:rpcMeta[@"reqType"] taskKey:resolvedKey code:resCode desc:resDesc extra:ignoreReason];
                 // 旧版 antiep RPC、applyTask 预申请、导流任务及无归属短窗回包属于非致命报错，严禁误将任务加入失败黑名单
                 return;
             }
@@ -8252,6 +8442,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                     }
                     if (fbScene.length && fbTaskType.length) {
                         NSLog(@"[AntForestPort] 任务中心：%@ 收到 %@，自动回退 requestType=RPC 重试一次", resolvedKey, resCode.length ? resCode : resDesc);
+                        [self recordTaskRpcDiag:@"FALLBACK_H5_TO_RPC" callbackId:dodoRespId opType:opType reqType:rpcMeta[@"reqType"] taskKey:resolvedKey code:resCode desc:resDesc extra:fbTitle];
                         [self finishVitalityTaskWithFallbackRequestType:@"RPC" taskType:fbTaskType sceneCode:fbScene taskTitle:fbTitle];
                         return;
                     }
@@ -8285,6 +8476,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 NSString *metaTitle = [rpcMeta[@"title"] isKindOfClass:NSString.class] ? rpcMeta[@"title"] : @"";
                 NSString *candidateTitle = metaTitle.length ? metaTitle : gCurrentExecutingTaskTitle;
                 NSString *displayTitle = (candidateTitle.length && ![candidateTitle containsString:@"#"]) ? [NSString stringWithFormat:@"“%@”", candidateTitle] : @"当前任务";
+                [self recordTaskRpcDiag:@"BLACKLISTED" callbackId:dodoRespId opType:opType reqType:rpcMeta[@"reqType"] taskKey:resolvedKey code:resCode desc:resDesc extra:candidateTitle];
                 [self recordStage:[NSString stringWithFormat:@"%@：%@需手动交互完成，已自动跳过", moduleTag, displayTitle]];
             }
         }
@@ -8796,6 +8988,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                         saveDailyTaskCache();
                     }
                 }
+                [self recordTaskSkipModule:@"VITALITY" sceneCode:sceneCode taskType:taskType title:taskTitle status:taskStatus playType:baseInfo[@"taskProdPlayType"] ?: @"" reason:@"DAILY_EXEC_CAP" jumpUrl:@""];
                 continue;
             }
 
@@ -8834,6 +9027,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 } else if ([sceneCode containsString:@"LEYUAN"] || [sceneCode containsString:@"GAME"] || [sceneCode containsString:@"COMMON"]) {
                     moduleTag = @"绿洲乐园";
                 }
+                [self recordTaskSkipModule:moduleTag sceneCode:sceneCode taskType:taskType title:taskTitle status:taskStatus playType:baseInfo[@"taskProdPlayType"] ?: @"" reason:(vRetries >= maxRetries ? @"RETRY_CAP" : @"DAILY_FAILED") jumpUrl:@""];
                 [self recordStage:[NSString stringWithFormat:@"%@：任务 [%@] 连续多次尝试未成功，判定需端内手动交互，跳过本轮", moduleTag, taskTitle]];
                 continue;
             }
@@ -8897,21 +9091,25 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             // 优先走原版安全浏览/完成通道，仅对原版白名单不支持的跨端外跳任务（如 AI摸鱼“去快手极速版看蚂蚁森林”）才兜底走 thirdparty_jump！
             if ([sceneCode containsString:@"AIFISH"]) {
                 if (!hasPendingAward && ![taskStatus isEqualToString:@"FINISHED"] && ![taskStatus isEqualToString:@"CAN_RECEIVE"] && !isSafeAIFishTask(taskType, taskTitle)) {
+                    [self recordTaskSkipModule:@"AIFISH" sceneCode:sceneCode taskType:taskType title:taskTitle status:taskStatus playType:taskPlayTypeV reason:(isTpJumpCandidateV ? @"LOCAL_FILTER_TP_FALLBACK" : @"LOCAL_FILTER") jumpUrl:jumpUrl];
                     enqueueTpJumpFallbackIfNeeded();
                     continue;
                 }
             } else if ([sceneCode containsString:@"RESCUE"] || [sceneCode containsString:@"OCEAN"]) {
                 if (!hasPendingAward && ![taskStatus isEqualToString:@"FINISHED"] && ![taskStatus isEqualToString:@"CAN_RECEIVE"] && !isSafeOceanTask(taskType, taskTitle)) {
+                    [self recordTaskSkipModule:@"OCEAN_RESCUE" sceneCode:sceneCode taskType:taskType title:taskTitle status:taskStatus playType:taskPlayTypeV reason:(isTpJumpCandidateV ? @"LOCAL_FILTER_TP_FALLBACK" : @"LOCAL_FILTER") jumpUrl:jumpUrl];
                     enqueueTpJumpFallbackIfNeeded();
                     continue;
                 }
             } else if ([sceneCode containsString:@"ANTDODO"] || [sceneCode containsString:@"DODO"]) {
                 if (!hasPendingAward && ![taskStatus isEqualToString:@"FINISHED"] && ![taskStatus isEqualToString:@"CAN_RECEIVE"] && !isSafeDodoTask(taskType, taskTitle, baseInfo)) {
+                    [self recordTaskSkipModule:@"ANTDODO" sceneCode:sceneCode taskType:taskType title:taskTitle status:taskStatus playType:taskPlayTypeV reason:(isTpJumpCandidateV ? @"LOCAL_FILTER_TP_FALLBACK" : @"LOCAL_FILTER") jumpUrl:jumpUrl];
                     enqueueTpJumpFallbackIfNeeded();
                     continue;
                 }
             } else if ([sceneCode containsString:@"MONOPOLY"] || [sceneCode containsString:@"HSDWY"]) {
                 if (!hasPendingAward && ![taskStatus isEqualToString:@"FINISHED"] && ![taskStatus isEqualToString:@"CAN_RECEIVE"] && !isSafeMonopolyTask(taskType, taskTitle)) {
+                    [self recordTaskSkipModule:@"MONOPOLY" sceneCode:sceneCode taskType:taskType title:taskTitle status:taskStatus playType:taskPlayTypeV reason:(isTpJumpCandidateV ? @"LOCAL_FILTER_TP_FALLBACK" : @"LOCAL_FILTER") jumpUrl:jumpUrl];
                     enqueueTpJumpFallbackIfNeeded();
                     continue;
                 }
@@ -8926,6 +9124,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                             leyuanSkippedCount++;
                         }
                         if (![taskStatus isEqualToString:@"FINISHED"] && !isSafeRewardTask(taskType, taskTitle)) {
+                            [self recordTaskSkipModule:(isLeyuanOptionalItem ? @"LEYUAN" : @"VITALITY") sceneCode:sceneCode taskType:taskType title:taskTitle status:taskStatus playType:taskPlayTypeV reason:(isTpJumpCandidateV ? @"LOCAL_FILTER_TP_FALLBACK" : (isLeyuanRealRisk ? @"LOCAL_FILTER_RISK" : @"LOCAL_FILTER")) jumpUrl:jumpUrl];
                             enqueueTpJumpFallbackIfNeeded();
                         }
                         if (![taskStatus isEqualToString:@"FINISHED"] && !isSafeRewardTask(taskType, taskTitle)) continue;
@@ -9268,6 +9467,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 }
             }
             if ([gDailyFailedTasks containsObject:taskKey]) {
+                [self recordTaskSkipModule:@"OCEAN" sceneCode:sceneCode taskType:taskType title:taskTitle status:taskStatus playType:@"" reason:@"DAILY_FAILED" jumpUrl:bizInfo[@"targetUrl"] ?: bizInfo[@"jumpUrl"] ?: @""];
                 continue;
             }
             if ([gDailyCompletedTasks containsObject:taskKey] && !isMultiIncomplete) {
@@ -9311,6 +9511,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                         }];
                     }
                 } else {
+                    [self recordTaskSkipModule:@"OCEAN" sceneCode:sceneCode taskType:taskType title:taskTitle status:taskStatus playType:@"" reason:@"LOCAL_FILTER" jumpUrl:bizInfo[@"targetUrl"] ?: bizInfo[@"jumpUrl"] ?: @""];
                     NSLog(@"🌊 [神奇海洋] 任务【%@】属于互动型/答题/连续签到/外部游戏任务，不支持直接RPC完成，已自动跳过", taskTitle);
                 }
             }
@@ -10170,6 +10371,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 [bizKey containsString:@"ZhangDanTZ"] || [title containsString:@"信用卡"] ||
                 [bizKey isEqualToString:@"JINGTAN_FEED_FISH"] ||
                 [desc containsString:@"捐"] || [desc containsString:@"付款"] || [desc containsString:@"支付"] || [desc containsString:@"实付"]) {
+                [self recordTaskSkipModule:@"MANOR" sceneCode:@"ANTFARM_FOOD_TASK" taskType:bizKey title:title status:status playType:mode reason:@"LOCAL_FILTER_RISK" jumpUrl:@""];
                 continue;
             }
             
@@ -10218,6 +10420,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 [title containsString:@"小鸡厨房"] || [title containsString:@"做美食"] ||
                 [title containsString:@"抽抽乐"] || [title containsString:@"家庭新活动"] ||
                 [title containsString:@"金豆"] || [title containsString:@"借呗"] || [title containsString:@"花呗"]) {
+                [self recordTaskSkipModule:@"MANOR" sceneCode:@"ANTFARM_FOOD_TASK" taskType:bizKey title:title status:status playType:mode reason:@"LOCAL_FILTER_GAME_EXT" jumpUrl:manorJumpUrl];
                 continue;
             }
             
@@ -10236,6 +10439,8 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                     });
                     taskDelayIndex++;
                 }
+            } else {
+                [self recordTaskSkipModule:@"MANOR" sceneCode:@"ANTFARM_FOOD_TASK" taskType:bizKey title:title status:status playType:mode reason:@"UNSUPPORTED_MODE" jumpUrl:manorJumpUrl];
             }
         }
     }
@@ -13792,6 +13997,7 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
                     if (!sGbPendingFinishErrors) sGbPendingFinishErrors = [NSMutableArray array];
                     [sGbPendingFinishErrors addObject:summary];
                     NSLog(@"[AntForestPort][GoldenBean] finishTask failed task=%@(%@) respId=%@ err=%@", sGbPendingFinishTaskId ?: @"", sGbPendingFinishTitle ?: @"", respId ?: @"", summary);
+                    [self recordTaskRpcDiag:@"GB_FINISH_ERR" callbackId:respId opType:@"goldenbean.finish" reqType:@"-" taskKey:sGbPendingFinishTaskId code:errCode desc:errDesc extra:sGbPendingFinishTitle];
                 }
             }
             return;
@@ -14007,7 +14213,10 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
                         continue;
                     }
                     
-                    if (afGbIsHardBlockedTask(cfgType, taskId, title, desc)) continue;
+                    if (afGbIsHardBlockedTask(cfgType, taskId, title, desc)) {
+                        [self recordTaskSkipModule:@"GOLDENBEAN" sceneCode:sceneCode taskType:parsedTaskType title:title status:status playType:playType reason:@"LOCAL_FILTER_HARD_BLOCK" jumpUrl:targetUrl];
+                        continue;
+                    }
                     
                     BOOL isXlight = [taskId.uppercaseString containsString:@"XLIGHT"] ||
                                     [parsedTaskType.uppercaseString containsString:@"XLIGHT"] ||
@@ -14591,12 +14800,14 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
                             }];
                         } else {
                             [skippedDiagList addObject:[NSString stringWithFormat:@"%@[跨端已试]", taskTitle]];
+                            [self recordTaskSkipModule:@"FARM" sceneCode:sceneCode taskType:taskType title:taskTitle status:taskStatus playType:taskPlayType reason:@"TP_JUMP_TRIED" jumpUrl:jumpUrl];
                         }
                     } else if (isSafe) {
                         NSString *retryKey = isMulti ? [NSString stringWithFormat:@"%@:stage_%ld", taskKey, (long)rTimes] : taskKey;
                         @synchronized(self) {
                             if ([gDailyFailedTasks containsObject:taskKey]) {
                                 [skippedDiagList addObject:[NSString stringWithFormat:@"%@[服务端拒收]", taskTitle]];
+                                [self recordTaskSkipModule:@"FARM" sceneCode:sceneCode taskType:taskType title:taskTitle status:taskStatus playType:taskPlayType reason:@"DAILY_FAILED" jumpUrl:jumpUrl];
                                 continue;
                             }
                             NSInteger retries = [gFarmTaskRetryCounts[retryKey] integerValue];
@@ -14605,6 +14816,7 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
                                 [gDailyFailedTasks addObject:taskKey];
                                 saveDailyTaskCache();
                                 [skippedDiagList addObject:[NSString stringWithFormat:@"%@[需手动交互]", taskTitle]];
+                                [self recordTaskSkipModule:@"FARM" sceneCode:sceneCode taskType:taskType title:taskTitle status:taskStatus playType:taskPlayType reason:@"RETRY_CAP" jumpUrl:jumpUrl];
                                 continue;
                             }
                             if (!isMulti && [gDailyCompletedTasks containsObject:taskKey] && ![taskStatus isEqualToString:@"TODO"]) {
@@ -14666,10 +14878,12 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
                         } else {
                             NSString *reasonTag = isTpJump ? @"跨端已试" : (isGameLink ? @"小游戏已试" : @"H5交互");
                             [skippedDiagList addObject:[NSString stringWithFormat:@"%@[%@]", taskTitle, reasonTag]];
+                            [self recordTaskSkipModule:@"FARM" sceneCode:sceneCode taskType:taskType title:taskTitle status:taskStatus playType:taskPlayType reason:(isTpJump ? @"TP_JUMP_TRIED" : (isGameLink ? @"GAME_LINK_TRIED" : @"LOCAL_FILTER_H5")) jumpUrl:jumpUrl];
                         }
                     } else {
                         NSString *reasonTag = afIsHardBlockedFarmTask(taskType, taskTitle) ? @"交易/社交" : @"无跳链";
                         [skippedDiagList addObject:[NSString stringWithFormat:@"%@[%@]", taskTitle, reasonTag]];
+                        [self recordTaskSkipModule:@"FARM" sceneCode:sceneCode taskType:taskType title:taskTitle status:taskStatus playType:taskPlayType reason:(afIsHardBlockedFarmTask(taskType, taskTitle) ? @"HARD_BLOCKED" : @"NO_JUMP_URL") jumpUrl:jumpUrl];
                     }
                 }
             }
@@ -15951,6 +16165,44 @@ static BOOL oceanPlanLoggedThisRound = NO;
             }
         });
     }
+}
+
+- (void)resetDailyFailedTasksAndRescan {
+    @synchronized(self) {
+        [gDailyFailedTasks removeAllObjects];
+        [gVitalityTaskRetryCounts removeAllObjects];
+        [gFarmTaskRetryCounts removeAllObjects];
+        [gDailyTaskExecCounts removeAllObjects];
+        [sFarmAltAttemptedKeys removeAllObjects];
+    }
+    @synchronized (afTaskRpcMetaLock()) {
+        [sTaskAltReqTypeTried removeAllObjects];
+        [sPendingTaskRpcMeta removeAllObjects];
+    }
+    @synchronized (afTaskDiagLock()) {
+        [sTaskDiagDedupMap removeAllObjects];
+    }
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults setObject:@[] forKey:@"vitality_daily_failed"];
+    [defaults removeObjectForKey:@"serialRoutineLastStartedAt"];
+    [defaults synchronize];
+    sSerialRoutineRunning = NO;
+    sSerialRoutineSilentScout = NO;
+    sSerialRoutineStartedAt = 0;
+    sSerialRoutineRunToken++;
+    sLastSerialRoutineCompletedAt = 0;
+    sLastRoutineActiveDay = nil;
+    sLastRoutineCompletedDay = nil;
+    sVitalityAutoRefreshRounds = 0;
+    sFarmAutoRefreshRounds = 0;
+    [self recordStage:@"诊断探针：已清空当日失败缓存，正在重新扫描各模块任务..."];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if ([self hasAnyAutomationEnabled]) {
+            [self autoCollectBubbles];
+        } else {
+            [self queryVitalityTaskListWithForce:YES];
+        }
+    });
 }
 
 - (void)handleForestRiskSignalWithReason:(NSString *)reason isExplicitRisk:(BOOL)isExplicitRisk isDayLong:(BOOL)isDayLong {
