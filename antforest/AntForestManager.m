@@ -16646,7 +16646,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
         for (NSString *k in set) {
             if (afKeyMatchesModule(k, mod)) [rm addObject:k];
         }
-        if (rm.count) [set removeObjectsInArray:rm];
+        if (rm.count) [set minusSet:[NSSet setWithArray:rm]];
     };
     void (^removeMatchingFromDict)(NSMutableDictionary *) = ^(NSMutableDictionary *dict) {
         if (!dict.count) return;
@@ -16671,7 +16671,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     [rmAlt addObject:ak];
                 }
             }
-            if (rmAlt.count) [sFarmAltAttemptedKeys removeObjectsInArray:rmAlt];
+            if (rmAlt.count) [sFarmAltAttemptedKeys minusSet:[NSSet setWithArray:rmAlt]];
         }
         if ([mod isEqualToString:@"MANOR"]) {
             removeMatchingFromSet(gDailyCompletedTasks);
