@@ -2737,19 +2737,18 @@ static NSObject *afModuleSnapshotLock(void) {
     return sSnapLock;
 }
 
-static NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, NSDictionary *> *> *sModuleAdBrowseTasks = nil;
-static NSMutableArray<NSDictionary *> *sAdPilotQueue = nil;
-static NSUInteger sAdPilotRunToken = 0;
-static NSString *sAdPilotModuleId = nil;
 static NSTimeInterval sLastAIFishRescueOkLogAt = 0;
 
-static NSObject *afAdBrowseLock(void) {
-    static NSObject *sAdLock = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        sAdLock = [[NSObject alloc] init];
-    });
-    return sAdLock;
+static NSString *afModuleDisplayTag(NSString *keyOrScene, NSString *fallback, BOOL includeAccTask) {
+    NSString *s = [keyOrScene isKindOfClass:NSString.class] ? keyOrScene : @"";
+    if ([s containsString:@"FARM"] || [s containsString:@"ORCHARD"] || [s hasPrefix:@"3646:"] || [s hasPrefix:@"10021:"] || [s isEqualToString:@"3646"] || [s isEqualToString:@"10021"] || [s hasPrefix:@"BABA_"]) return @"芭芭农场";
+    if ([s containsString:@"DRAW"] || [s containsString:@"LOTTERY"]) return @"森林寻宝";
+    if ([s containsString:@"MONOPOLY"] || [s containsString:@"HSDWY"]) return @"新版保护地";
+    if ([s containsString:@"AIFISH"]) return @"AI摸鱼";
+    if ([s containsString:@"RESCUE"] || [s containsString:@"OCEAN"]) return @"神奇海洋";
+    if ([s containsString:@"ANTDODO"] || [s containsString:@"DODO"]) return @"神奇物种";
+    if (includeAccTask && [s containsString:@"acc_task"]) return @"阶梯大奖";
+    return fallback;
 }
 
 static NSString *afModuleIdFromSceneCode(NSString *sceneCode) {
@@ -8489,7 +8488,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                         saveDailyTaskCache();
                     }
                     if (shouldLogClaimSuccess) {
-                        NSString *moduleTag = ([resolvedKey containsString:@"FARM"] || [resolvedKey containsString:@"ORCHARD"] || [resolvedKey hasPrefix:@"3646:"] || [resolvedKey hasPrefix:@"10021:"] || [resolvedKey hasPrefix:@"BABA_"]) ? @"芭芭农场" : (([resolvedKey containsString:@"DRAW"] || [resolvedKey containsString:@"LOTTERY"]) ? @"森林寻宝" : (([resolvedKey containsString:@"MONOPOLY"] || [resolvedKey containsString:@"HSDWY"]) ? @"新版保护地" : ([resolvedKey containsString:@"AIFISH"] ? @"AI摸鱼" : (([resolvedKey containsString:@"RESCUE"] || [resolvedKey containsString:@"OCEAN"]) ? @"神奇海洋" : (([resolvedKey containsString:@"ANTDODO"] || [resolvedKey containsString:@"DODO"]) ? @"神奇物种" : ([resolvedKey containsString:@"acc_task"] ? @"阶梯大奖" : @"领奖励"))))));
+                        NSString *moduleTag = afModuleDisplayTag(resolvedKey, @"领奖励", YES);
                         if (isRightsSuccess) {
                             NSDictionary *tcVO = [data[@"taskConfigResultVO"] isKindOfClass:NSDictionary.class] ? data[@"taskConfigResultVO"] : ([args[@"taskConfigResultVO"] isKindOfClass:NSDictionary.class] ? args[@"taskConfigResultVO"] : nil);
                             NSString *awardType = tcVO[@"awardType"] ?: @"";
@@ -8672,7 +8671,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 // 导流任务已完成 H5 -> RPC 双通道尝试，仍失败则仅记录跳过而不加入失败黑名单
                 return;
             }
-            NSString *moduleTag = ([resolvedKey containsString:@"FARM"] || [resolvedKey containsString:@"ORCHARD"] || [resolvedKey hasPrefix:@"3646:"] || [resolvedKey hasPrefix:@"10021:"] || [resolvedKey hasPrefix:@"BABA_"]) ? @"芭芭农场" : (([resolvedKey containsString:@"DRAW"] || [resolvedKey containsString:@"LOTTERY"]) ? @"森林寻宝" : (([resolvedKey containsString:@"MONOPOLY"] || [resolvedKey containsString:@"HSDWY"]) ? @"新版保护地" : ([resolvedKey containsString:@"AIFISH"] ? @"AI摸鱼" : (([resolvedKey containsString:@"RESCUE"] || [resolvedKey containsString:@"OCEAN"]) ? @"神奇海洋" : (([resolvedKey containsString:@"ANTDODO"] || [resolvedKey containsString:@"DODO"]) ? @"神奇物种" : @"领奖励")))));
+            NSString *moduleTag = afModuleDisplayTag(resolvedKey, @"领奖励", NO);
             BOOL alreadyFailed = NO;
             if (resolvedKey.length) {
                 @synchronized(self) {
@@ -9239,18 +9238,8 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                         saveDailyTaskCache();
                     }
                 }
-                NSString *moduleTag = @"森林寻宝/任务中心";
-                if ([sceneCode containsString:@"AIFISH"]) {
-                    moduleTag = @"AI摸鱼";
-                } else if ([sceneCode containsString:@"OCEAN"] || [sceneCode containsString:@"RESCUE"]) {
-                    moduleTag = @"神奇海洋";
-                } else if ([sceneCode containsString:@"FARM"] || [sceneCode containsString:@"ORCHARD"] || [sceneCode isEqualToString:@"10021"] || [sceneCode isEqualToString:@"3646"] || [sceneCode hasPrefix:@"BABA_"]) {
-                    moduleTag = @"芭芭农场";
-                } else if ([sceneCode containsString:@"ANTDODO"] || [sceneCode containsString:@"DODO"]) {
-                    moduleTag = @"神奇物种";
-                } else if ([sceneCode containsString:@"MONOPOLY"] || [sceneCode containsString:@"HSDWY"]) {
-                    moduleTag = @"新版保护地";
-                } else if ([sceneCode containsString:@"LEYUAN"] || [sceneCode containsString:@"GAME"] || [sceneCode containsString:@"COMMON"]) {
+                NSString *moduleTag = afModuleDisplayTag(sceneCode, @"森林寻宝/任务中心", NO);
+                if ([moduleTag isEqualToString:@"森林寻宝/任务中心"] && ([sceneCode containsString:@"LEYUAN"] || [sceneCode containsString:@"GAME"] || [sceneCode containsString:@"COMMON"])) {
                     moduleTag = @"绿洲乐园";
                 }
                 [self recordTaskSkipModule:moduleTag sceneCode:sceneCode taskType:taskType title:taskTitle status:taskStatus playType:baseInfo[@"taskProdPlayType"] ?: @"" reason:(vRetries >= maxRetries ? @"RETRY_CAP" : @"DAILY_FAILED") jumpUrl:@""];
@@ -9512,18 +9501,8 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         if (shouldStartLoop) {
             sSerialRoutineHadWork = YES;
             NSString *targetScene = newlyParsedTasks.firstObject[@"sceneCode"] ?: (accTasks.firstObject[@"sceneCode"] ?: respSceneCode);
-            NSString *planningPrefix = @"领奖励与森林寻宝";
-            if ([targetScene containsString:@"AIFISH"]) {
-                planningPrefix = @"AI摸鱼";
-            } else if ([targetScene containsString:@"RESCUE"] || [targetScene containsString:@"OCEAN"]) {
-                planningPrefix = @"神奇海洋";
-            } else if ([targetScene containsString:@"FARM"] || [targetScene containsString:@"ORCHARD"]) {
-                planningPrefix = @"芭芭农场";
-            } else if ([targetScene containsString:@"MONOPOLY"] || [targetScene containsString:@"HSDWY"]) {
-                planningPrefix = @"新版保护地";
-            } else if ([targetScene containsString:@"DRAW"] || [targetScene containsString:@"LOTTERY"]) {
-                planningPrefix = @"森林寻宝";
-            } else if ([targetScene containsString:@"LEYUAN"]) {
+            NSString *planningPrefix = afModuleDisplayTag(targetScene, @"领奖励与森林寻宝", NO);
+            if ([planningPrefix isEqualToString:@"领奖励与森林寻宝"] && [targetScene containsString:@"LEYUAN"]) {
                 planningPrefix = @"绿洲乐园";
             }
             [self recordStage:[NSString stringWithFormat:@"%@：规划 %lu 项待完成与领奖操作", planningPrefix, (unsigned long)totalQueuedCount]];
@@ -10704,10 +10683,6 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                                           [taskId.uppercaseString containsString:@"XLIGHT"] ||
                                           [taskId.uppercaseString containsString:@"DENGHUO"] ||
                                           [manorJumpUrl containsString:@"2060090000304921"]);
-                    if (isManorAdTask && manorJumpUrl.length > 0) {
-                        NSInteger remainManorRounds = (mRightsLimit > mRightsTimes) ? MAX(1, mRightsLimit - mRightsTimes) : 1;
-                        [self recordAdBrowseTaskForModule:@"MANOR" taskKey:[NSString stringWithFormat:@"ANTFARM_FOOD_TASK:%@", bizKey] title:title jumpUrl:manorJumpUrl browseSeconds:19 remainRounds:remainManorRounds];
-                    }
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((taskDelayIndex * 1800 + 500) * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
                         [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：正在完成浏览任务“%@”...", tTitle]];
                         [self doManorFarmTaskWithBizKey:tBizKey];
@@ -13491,6 +13466,19 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
     return NO;
 }
 
+static BOOL afGbIsXlightBrowseTask(NSString *taskId, NSString *parsedTaskType, NSString *cfgType, NSString *title, NSString *desc) {
+    return [taskId.uppercaseString containsString:@"XLIGHT"] ||
+           [parsedTaskType.uppercaseString containsString:@"XLIGHT"] ||
+           [cfgType.uppercaseString containsString:@"XLIGHT"] ||
+           [title containsString:@"猜一猜"] ||
+           [title containsString:@"逛好物"] ||
+           [title containsString:@"精选商品"] ||
+           [title containsString:@"精选好物"] ||
+           [title containsString:@"精选好货"] ||
+           [title containsString:@"逛一逛精选"] ||
+           [desc containsString:@"浏览15秒"];
+}
+
 - (PSDJsBridge *)effectiveGoldenBeanBridge {
     if (afBridgeHasActiveWindow(self.goldenBeanBridge)) return self.goldenBeanBridge;
     if (self.jsBridge) return self.jsBridge;
@@ -14382,9 +14370,7 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
                 NSString *title = [dc[@"title"] isKindOfClass:NSString.class] ? dc[@"title"] : taskId;
                 NSString *desc = [dc[@"desc"] isKindOfClass:NSString.class] ? dc[@"desc"] : @"";
                 NSString *cfgType = [dc[@"type"] isKindOfClass:NSString.class] ? dc[@"type"] : @"";
-                NSString *targetUrl = [dc[@"targetUrl"] isKindOfClass:NSString.class] ? dc[@"targetUrl"] : @"";
                 NSInteger rTimes = [t[@"rightsTimes"] integerValue];
-                NSInteger rLimit = [t[@"rightsTimesLimit"] integerValue];
                 NSString *snapKey = [NSString stringWithFormat:@"%@:%@", sc, parsedType];
                 if ([status isEqualToString:@"RECEIVED"]) {
                     [self recordModuleTaskSnapshot:@"GOLDENBEAN" taskKey:snapKey title:title status:@"DONE" detail:@"已完成"];
@@ -14396,20 +14382,8 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
                 } else if (afGbIsHardBlockedTask(cfgType, taskId, title, desc)) {
                     [self recordModuleTaskSnapshot:@"GOLDENBEAN" taskKey:snapKey title:title status:@"SKIP" detail:@"本地过滤"];
                 } else {
-                    BOOL stIsXlight = [taskId.uppercaseString containsString:@"XLIGHT"] ||
-                                      [parsedType.uppercaseString containsString:@"XLIGHT"] ||
-                                      [cfgType.uppercaseString containsString:@"XLIGHT"] ||
-                                      [title containsString:@"猜一猜"] ||
-                                      [title containsString:@"逛好物"] ||
-                                      [title containsString:@"精选商品"] ||
-                                      [title containsString:@"精选好物"] ||
-                                      [title containsString:@"精选好货"] ||
-                                      [title containsString:@"逛一逛精选"] ||
-                                      [desc containsString:@"浏览15秒"];
-                    [self recordModuleTaskSnapshot:@"GOLDENBEAN" taskKey:snapKey title:title status:@"TODO" detail:(stIsXlight ? @"需滑屏广告" : @"待执行")];
-                    if (stIsXlight && targetUrl.length > 0 && ![title containsString:@"猜一猜"]) {
-                        [self recordAdBrowseTaskForModule:@"GOLDENBEAN" taskKey:snapKey title:title jumpUrl:targetUrl browseSeconds:19 remainRounds:MAX(1, (rLimit > rTimes) ? (rLimit - rTimes) : 1)];
-                    }
+                    BOOL stIsXlight = afGbIsXlightBrowseTask(taskId, parsedType, cfgType, title, desc);
+                    [self recordModuleTaskSnapshot:@"GOLDENBEAN" taskKey:snapKey title:title status:@"TODO" detail:(stIsXlight ? @"浏览广告" : @"待执行")];
                 }
                 if (!claimable) continue;
                 NSString *claimFlag = [NSString stringWithFormat:@"stclaim_%@_%ld", taskId, (long)rTimes];
@@ -14596,16 +14570,7 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
                         continue;
                     }
                     
-                    BOOL isXlight = [taskId.uppercaseString containsString:@"XLIGHT"] ||
-                                    [parsedTaskType.uppercaseString containsString:@"XLIGHT"] ||
-                                    [cfgType.uppercaseString containsString:@"XLIGHT"] ||
-                                    [title containsString:@"猜一猜"] ||
-                                    [title containsString:@"逛好物"] ||
-                                    [title containsString:@"精选商品"] ||
-                                    [title containsString:@"精选好物"] ||
-                                    [title containsString:@"精选好货"] ||
-                                    [title containsString:@"逛一逛精选"] ||
-                                    [desc containsString:@"浏览15秒"];
+                    BOOL isXlight = afGbIsXlightBrowseTask(taskId, parsedTaskType, cfgType, title, desc);
                     BOOL isGameZh = [cfgType isEqualToString:@"GAME_ZH"];
                     BOOL isTpJump = !isXlight && targetUrl.length > 0 && (
                         [playType containsString:@"CALL_APP_OUT_TASK"] ||
@@ -14620,30 +14585,24 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
                     NSString *gAppId = afExtractUrlParam(targetUrl, @"appId");
                     BOOL isGameLink = !isXlight && isGameZh && !isTpJump && targetUrl.length > 0 && ([gAppId hasPrefix:@"2021"] || [gAppId hasPrefix:@"206017"]);
                     
-                    // 始终写入模块快照与待滑屏广告任务缓存（不被 sGbDoneFlags 跳过遮蔽）
+                    // 始终写入模块快照（不被 sGbDoneFlags 跳过遮蔽）
                     NSString *gbSnapKey = [NSString stringWithFormat:@"%@:%@", sceneCode, parsedTaskType];
-                    if (isXlight && targetUrl.length > 0 && ![title containsString:@"猜一猜"]) {
-                        [self recordAdBrowseTaskForModule:@"GOLDENBEAN" taskKey:gbSnapKey title:title jumpUrl:targetUrl browseSeconds:19 remainRounds:MAX(1, (rLimit > rTimes) ? (rLimit - rTimes) : 1)];
-                    }
-                    NSString *snapDetail = isTpJump ? @"跨端回调" : (isGameLink ? @"小游戏链接" : (isXlight ? @"需滑屏广告" : @"待执行"));
+                    NSString *snapDetail = isTpJump ? @"跨端回调" : (isGameLink ? @"小游戏链接" : (isXlight ? @"浏览广告" : @"待执行"));
                     [self recordModuleTaskSnapshot:@"GOLDENBEAN" taskKey:gbSnapKey title:title status:@"TODO" detail:snapDetail];
                     
                     NSString *tryFlag = [NSString stringWithFormat:@"task_%@_%ld", taskId, (long)rTimes];
                     if ([sGbDoneFlags containsObject:tryFlag]) continue;
                     
                     if (isTpJump) {
-                        [self recordModuleTaskSnapshot:@"GOLDENBEAN" taskKey:[NSString stringWithFormat:@"%@:%@", sceneCode, parsedTaskType] title:title status:@"TODO" detail:@"跨端回调"];
                         [sGbDoneFlags addObject:tryFlag];
                         [parsed addObject:@{@"action": @"tp_jump", @"sceneCode": sceneCode, @"taskId": parsedTaskType, @"title": title, @"unit": unit, @"jumpUrl": targetUrl}];
                     } else if (isGameLink) {
                         if ([title containsString:@"农场上车车"] || [title containsString:@"金豆乐园"]) continue;
-                        [self recordModuleTaskSnapshot:@"GOLDENBEAN" taskKey:[NSString stringWithFormat:@"%@:%@", sceneCode, parsedTaskType] title:title status:@"TODO" detail:@"小游戏链接"];
                         [sGbDoneFlags addObject:tryFlag];
                         [parsed addObject:@{@"action": @"game_link", @"sceneCode": sceneCode, @"taskId": parsedTaskType, @"title": title, @"unit": unit, @"jumpUrl": targetUrl}];
                     } else if (isXlight || !isGameZh || !targetUrl.length) {
                         // 常规浏览 / 触发器 / 灯火广告任务（含 JINDOULEYUAN_TRIGGER、XLIGHT_MIXED_*）
                         if ([status isEqualToString:@"TODO"] || (rLimit > 0 && rTimes < rLimit)) {
-                            [self recordModuleTaskSnapshot:@"GOLDENBEAN" taskKey:[NSString stringWithFormat:@"%@:%@", sceneCode, parsedTaskType] title:title status:@"TODO" detail:(isXlight ? @"广告任务" : @"待执行")];
                             [sGbDoneFlags addObject:tryFlag];
                             NSInteger steps = (rLimit > rTimes) ? MIN(rLimit - rTimes, 4) : 1;
                             for (NSInteger s = 0; s < steps; s++) {
@@ -15234,10 +15193,6 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
                             }
                         }
                         [self recordModuleTaskSnapshot:@"FARM" taskKey:taskKey title:taskTitle status:@"TODO" detail:awardDesc];
-                        NSString *upperFarmTt = taskType.uppercaseString;
-                        if (jumpUrl.length > 0 && ([upperFarmTt containsString:@"DENGHUO"] || [upperFarmTt containsString:@"XLIGHT"] || [jumpUrl containsString:@"2060090000304921"])) {
-                            [self recordAdBrowseTaskForModule:@"FARM" taskKey:taskKey title:taskTitle jumpUrl:jumpUrl browseSeconds:19 remainRounds:MAX(1, (rLimit > rTimes) ? (rLimit - rTimes) : 1)];
-                        }
                         NSInteger seconds = extractTaskBrowseSeconds(t, displayConfig ?: bizInfo, taskTitle);
                         if (seconds <= 0) {
                             BOOL isInstantAction = [actionType isEqualToString:@"TRIGGER"] || [actionType isEqualToString:@"ADD_HOME"] || [actionType isEqualToString:@"PUSH_SUBSCRIBE"];
@@ -16958,223 +16913,6 @@ static BOOL oceanPlanLoggedThisRound = NO;
 - (void)resetDailyFailedTasksAndRescan {
     [self recordStage:@"诊断探针：正在清空当日失败缓存并重跑所有已开启模块..."];
     [self rerunAllEnabledModules];
-}
-
-#pragma mark - 浏览广告自动滑屏托管队列
-
-- (void)recordAdBrowseTaskForModule:(NSString *)moduleId taskKey:(NSString *)taskKey title:(NSString *)title jumpUrl:(NSString *)jumpUrl browseSeconds:(NSInteger)seconds remainRounds:(NSInteger)remainRounds {
-    if (!moduleId.length || !taskKey.length || !jumpUrl.length) return;
-    if (![jumpUrl hasPrefix:@"alipays://"] && ![jumpUrl hasPrefix:@"http://"] && ![jumpUrl hasPrefix:@"https://"]) return;
-    NSString *normMod = moduleId.uppercaseString;
-    NSInteger clampedSec = (seconds >= 10 && seconds <= 40) ? seconds : 19;
-    NSInteger clampedRounds = (remainRounds >= 1) ? MIN(remainRounds, 10) : 1;
-    NSDictionary *item = @{
-        @"moduleId": normMod,
-        @"taskKey": taskKey,
-        @"title": title.length ? title : taskKey,
-        @"jumpUrl": jumpUrl,
-        @"browseSeconds": @(clampedSec),
-        @"remainRounds": @(clampedRounds),
-        @"ts": @([[NSDate date] timeIntervalSince1970])
-    };
-    @synchronized (afAdBrowseLock()) {
-        if (!sModuleAdBrowseTasks) {
-            sModuleAdBrowseTasks = [NSMutableDictionary dictionary];
-        }
-        NSMutableDictionary *bucket = sModuleAdBrowseTasks[normMod];
-        if (!bucket) {
-            bucket = [NSMutableDictionary dictionary];
-            sModuleAdBrowseTasks[normMod] = bucket;
-        }
-        bucket[taskKey] = item;
-    }
-}
-
-- (void)clearAdBrowseTasksForModule:(NSString *)moduleId {
-    if (!moduleId.length) return;
-    @synchronized (afAdBrowseLock()) {
-        [sModuleAdBrowseTasks removeObjectForKey:moduleId.uppercaseString];
-    }
-}
-
-- (NSArray<NSDictionary *> *)pendingAdBrowseTasksForModule:(NSString *)moduleId {
-    NSString *normMod = (moduleId.length ? moduleId.uppercaseString : @"UNKNOWN");
-    NSArray<NSString *> *mods = @[normMod];
-    if ([normMod isEqualToString:@"FOREST"] || [normMod isEqualToString:@"UNKNOWN"]) {
-        mods = @[@"GOLDENBEAN", @"FARM", @"MANOR", @"VITALITY", @"LOTTERY"];
-    }
-    NSMutableArray<NSDictionary *> *out = [NSMutableArray array];
-    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
-    @synchronized (afAdBrowseLock()) {
-        for (NSString *m in mods) {
-            NSDictionary *bucket = sModuleAdBrowseTasks[m];
-            for (NSDictionary *entry in bucket.allValues) {
-                if (![entry isKindOfClass:NSDictionary.class]) continue;
-                NSTimeInterval ts = [entry[@"ts"] doubleValue];
-                if (now - ts > 43200.0) continue;
-                [out addObject:entry];
-            }
-        }
-    }
-    [out sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-        return [(a[@"title"] ?: @"") compare:(b[@"title"] ?: @"")];
-    }];
-    return out;
-}
-
-- (void)launchNextAdBrowseStepWithToken:(NSUInteger)token {
-    NSDictionary *step = nil;
-    NSInteger currentIdx = 0;
-    NSInteger totalCount = 0;
-    @synchronized (afAdBrowseLock()) {
-        if (!self.adBrowseAutoPilotActive || token != sAdPilotRunToken) return;
-        if (!sAdPilotQueue.count) {
-            step = nil;
-        } else {
-            step = sAdPilotQueue.firstObject;
-            [sAdPilotQueue removeObjectAtIndex:0];
-            currentIdx = self.adBrowseAutoPilotTotalCount - (NSInteger)sAdPilotQueue.count;
-            totalCount = self.adBrowseAutoPilotTotalCount;
-        }
-    }
-    if (!step) {
-        [self stopAdBrowseAutoPilotWithReason:@"本批次广告滑屏浏览已全部完成，请查看任务领奖"];
-        return;
-    }
-    NSString *title = step[@"title"] ?: @"广告浏览任务";
-    NSString *jumpUrl = step[@"jumpUrl"] ?: @"";
-    NSInteger browseSec = MAX((NSInteger)15, [step[@"browseSeconds"] integerValue] ?: 19);
-    self.adBrowseAutoPilotTitle = title;
-    self.adBrowseAutoPilotCurrentIndex = currentIdx;
-    self.adBrowseAutoPilotSeconds = browseSec;
-    self.adBrowseAutoPilotLastLaunchAt = [[NSDate date] timeIntervalSince1970];
-    
-    NSURL *targetUrl = [NSURL URLWithString:jumpUrl];
-    if (!targetUrl) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [self launchNextAdBrowseStepWithToken:token];
-        });
-        return;
-    }
-    [self recordStage:[NSString stringWithFormat:@"广告滑屏：开始第 %ld/%ld 轮“%@”（自动滑屏 %lds）", (long)currentIdx, (long)totalCount, title, (long)browseSec]];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"AFAdAutoPilotStateChanged" object:nil];
-        [[UIApplication sharedApplication] openURL:targetUrl options:@{} completionHandler:^(BOOL success) {
-            if (!success) {
-                [self recordStage:[NSString stringWithFormat:@"广告滑屏：无法打开“%@”，自动跳过至下一项", title]];
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    [self launchNextAdBrowseStepWithToken:token];
-                });
-            }
-        }];
-    });
-    // 单步看门狗：若未正常回调则自动推进下一步，防止卡死
-    NSTimeInterval watchdogSec = browseSec + 16.0;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(watchdogSec * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        BOOL shouldAdvance = NO;
-        @synchronized (afAdBrowseLock()) {
-            if (self.adBrowseAutoPilotActive && token == sAdPilotRunToken && self.adBrowseAutoPilotCurrentIndex == currentIdx) {
-                shouldAdvance = YES;
-            }
-        }
-        if (shouldAdvance) {
-            [self recordStage:[NSString stringWithFormat:@"广告滑屏：第 %ld/%ld 轮超时，自动推进下一项", (long)currentIdx, (long)totalCount]];
-            [self launchNextAdBrowseStepWithToken:token];
-        }
-    });
-}
-
-- (void)startAdBrowseAutoPilotForModule:(NSString *)moduleId {
-    NSString *mod = (moduleId.length ? moduleId.uppercaseString : (self.lastActiveModuleId.length ? self.lastActiveModuleId.uppercaseString : @"UNKNOWN"));
-    NSArray<NSDictionary *> *candidates = [self pendingAdBrowseTasksForModule:mod];
-    if (!candidates.count) {
-        [self recordStage:@"广告滑屏：暂未发现带跳转链接的待滑屏广告任务，已先触发刷新任务列表"];
-        [self rerunTasksForModule:mod activeBridge:nil activeUrl:nil];
-        return;
-    }
-    NSMutableArray<NSDictionary *> *expanded = [NSMutableArray array];
-    const NSInteger kMaxRoundsPerPilot = 10;
-    // 轮转展开各广告任务（最多 10 轮，避免单次托管过长）
-    NSInteger maxSingle = 1;
-    for (NSDictionary *c in candidates) {
-        NSInteger rr = [c[@"remainRounds"] integerValue];
-        if (rr > maxSingle) maxSingle = rr;
-    }
-    for (NSInteger r = 0; r < maxSingle && (NSInteger)expanded.count < kMaxRoundsPerPilot; r++) {
-        for (NSDictionary *c in candidates) {
-            if ((NSInteger)expanded.count >= kMaxRoundsPerPilot) break;
-            if (r < MAX((NSInteger)1, [c[@"remainRounds"] integerValue])) {
-                [expanded addObject:c];
-            }
-        }
-    }
-    NSUInteger myToken = 0;
-    @synchronized (afAdBrowseLock()) {
-        sAdPilotQueue = [expanded mutableCopy];
-        sAdPilotModuleId = [mod copy];
-        myToken = ++sAdPilotRunToken;
-        self.adBrowseAutoPilotActive = YES;
-        self.adBrowseAutoPilotTotalCount = (NSInteger)expanded.count;
-        self.adBrowseAutoPilotCurrentIndex = 0;
-    }
-    [self recordStage:[NSString stringWithFormat:@"广告滑屏：已启动【%@】自动滑屏托管队列（共 %lu 轮，可随时点击顶部悬浮条停止）", [AntForestManager displayNameForModuleId:mod], (unsigned long)expanded.count]];
-    [self launchNextAdBrowseStepWithToken:myToken];
-}
-
-- (void)stopAdBrowseAutoPilotWithReason:(NSString *)reason {
-    BOOL wasActive = NO;
-    @synchronized (afAdBrowseLock()) {
-        wasActive = self.adBrowseAutoPilotActive;
-        self.adBrowseAutoPilotActive = NO;
-        sAdPilotRunToken++;
-        [sAdPilotQueue removeAllObjects];
-    }
-    if (reason.length && (wasActive || ![reason isEqualToString:@"用户手动停止"])) {
-        [self recordStage:[NSString stringWithFormat:@"广告滑屏：%@", reason]];
-    }
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"AFAdAutoPilotStateChanged" object:nil];
-    });
-}
-
-- (void)notifyAdBrowseStepCompletedOnController:(__unused id)controller {
-    if (!self.adBrowseAutoPilotActive) return;
-    NSUInteger myToken = 0;
-    NSString *mod = nil;
-    BOOL hasMore = NO;
-    @synchronized (afAdBrowseLock()) {
-        myToken = sAdPilotRunToken;
-        mod = [sAdPilotModuleId copy];
-        hasMore = (sAdPilotQueue.count > 0);
-    }
-    // 刷新对应模块任务进度/领奖
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if ([mod isEqualToString:@"GOLDENBEAN"]) {
-            sGbNextIndexIsRefreshOnly = YES;
-            sGbPendingIndexAt = [[NSDate date] timeIntervalSince1970];
-            [self sendGoldenBeanRpc:@"com.alipay.goldenbean.index"
-                        requestData:@[@{
-                            @"bizType": @"MASTER",
-                            @"darwinSceneList": @[@"indexLayoutTwo", @"indexPreRequestCacheAB", @"taskFlowHandGuide"],
-                            @"source": @"babafarm",
-                            @"version": @"20261106.01"
-                        }]
-                           cbPrefix:@"rpc_af_gb_index_re"];
-        } else if ([mod isEqualToString:@"FARM"]) {
-            [self queryFarmTaskListWithForce:YES];
-        } else if ([mod isEqualToString:@"MANOR"]) {
-            [self queryManorFarmTasksWithForce:YES];
-        }
-    });
-    if (hasMore) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [self launchNextAdBrowseStepWithToken:myToken];
-        });
-    } else {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [self stopAdBrowseAutoPilotWithReason:@"本批次广告滑屏浏览已全部完成，请查看任务领奖"];
-        });
-    }
 }
 
 - (void)handleForestRiskSignalWithReason:(NSString *)reason isExplicitRisk:(BOOL)isExplicitRisk isDayLong:(BOOL)isDayLong {

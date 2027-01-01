@@ -101,24 +101,24 @@ grep -Fq 'showCurrentModuleTasks:' "$entry_file"
 grep -Fq '重跑当前页' "$entry_file"
 grep -Fq '重跑全部模块' "$entry_file"
 
-echo "[10/10] Checking round-6 ad auto-scroller, auto-pilot, and b9 log fixes..."
+echo "[10/10] Checking round-6 b9 log fixes, helper consolidation, and auto-scroller removal..."
 grep -Fq 'sLastAIFishRescueOkLogAt' "$source_file"
 grep -Fq 'if ([sc containsString:@"AIFISH"]) return @"AIFISH";' "$source_file"
+grep -Fq 'afGbIsXlightBrowseTask' "$source_file"
+grep -Fq 'afModuleDisplayTag' "$source_file"
 grep -Fq '逛好物' "$source_file"
 grep -Fq '精选商品' "$source_file"
-grep -Fq 'startAdBrowseAutoPilotForModule:' "$header_file"
-grep -Fq 'stopAdBrowseAutoPilotWithReason:' "$header_file"
-grep -Fq 'pendingAdBrowseTasksForModule:' "$header_file"
-grep -Fq 'recordAdBrowseTaskForModule:' "$header_file"
-grep -Fq 'startAdBrowseAutoPilotForModule:' "$source_file"
-grep -Fq 'stopAdBrowseAutoPilotWithReason:' "$source_file"
-grep -Fq 'pendingAdBrowseTasksForModule:' "$source_file"
-grep -Fq 'recordAdBrowseTaskForModule:' "$source_file"
-grep -Fq 'isAdBrowseCountdownPage' "$entry_file"
-grep -Fq 'installAdBrowseAutoScroller' "$entry_file"
-grep -Fq 'findPrimaryScrollViewInView' "$entry_file"
-grep -Fq 'toggleAdBrowseAutoPilot:' "$entry_file"
-grep -Fq 'XLIGHT_SNIFF' "$entry_file"
-grep -Fq '自动滑屏刷广告' "$entry_file"
+for removed in \
+    'startAdBrowseAutoPilotForModule:' \
+    'installAdBrowseAutoScroller' \
+    'isAdBrowseCountdownPage' \
+    'toggleAdBrowseAutoPilot:' \
+    'XLIGHT_SNIFF' \
+    '自动滑屏刷广告'; do
+    if grep -Fq "$removed" "$header_file" "$source_file" "$entry_file"; then
+        echo "ERROR: removed auto-scroller/sniff marker still present: $removed"
+        exit 1
+    fi
+done
 
-echo "PASS: All RPC 400000040 / H5 fallback / diag probe / ad-task / build-tag / rerun / auto-scroller checks passed!"
+echo "PASS: All RPC 400000040 / H5 fallback / diag probe / ad-task / build-tag / rerun / cleanup checks passed!"
