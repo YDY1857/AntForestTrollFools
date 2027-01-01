@@ -206,6 +206,15 @@ NS_ASSUME_NONNULL_BEGIN
 -(void)resetDailyFailedTasksAndRescan;
 @property (nonatomic, readonly) NSArray<NSString *> *taskDiagRecords;
 
+// 当前页面模块识别、任务快照与手动重跑
+@property (nonatomic, copy, nullable) NSString *lastActiveModuleId;
+@property (nonatomic, copy, nullable) NSString *lastActivePageUrl;
++(NSString *)displayNameForModuleId:(NSString *)moduleId;
+-(void)recordModuleTaskSnapshot:(NSString *)moduleId taskKey:(NSString *)taskKey title:(NSString *)title status:(NSString *)status detail:(nullable NSString *)detail;
+-(NSDictionary *)taskSnapshotSummaryForModule:(nullable NSString *)moduleId;
+-(void)rerunTasksForModule:(nullable NSString *)moduleId activeBridge:(nullable id)bridge activeUrl:(nullable NSString *)urlStr;
+-(void)rerunAllEnabledModules;
+
 // 任务中心：自动签到与领奖励
 -(void)queryVitalityTaskList;
 -(void)queryVitalityTaskListWithForce:(BOOL)force;

@@ -1102,6 +1102,12 @@ static void installEarnEnergyCollector(id controller) {
 @property (nonatomic, strong) UILabel *totalLabel;
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UIButton *intervalButton;
+@property (nonatomic, copy) NSString *currentModuleId;
+@property (nonatomic, copy, nullable) NSString *currentPageUrl;
+@property (nonatomic, weak, nullable) id currentPageBridge;
+@property (nonatomic, strong) UIButton *currentModuleSummaryButton;
+@property (nonatomic, strong) UIButton *rerunCurrentButton;
+@property (nonatomic, strong) UIButton *rerunAllButton;
 @end
 
 @interface AntForestSchedulePanel : UIViewController <UITableViewDataSource, UITableViewDelegate>
@@ -2957,6 +2963,54 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     UIView *divider1 = [[UIView alloc] init]; divider1.backgroundColor = UIColor.systemGray5Color; divider1.translatesAutoresizingMaskIntoConstraints = NO;
     UIView *divider2 = [[UIView alloc] init]; divider2.backgroundColor = UIColor.systemGray5Color; divider2.translatesAutoresizingMaskIntoConstraints = NO;
 
+    UIView *rerunCard = [[UIView alloc] init];
+    rerunCard.backgroundColor = [UIColor whiteColor];
+    rerunCard.layer.cornerRadius = 16;
+    rerunCard.layer.borderWidth = 1;
+    rerunCard.layer.borderColor = [UIColor systemGray5Color].CGColor;
+    rerunCard.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UIButton *summaryBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    summaryBtn.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    summaryBtn.titleLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
+    summaryBtn.titleLabel.numberOfLines = 2;
+    summaryBtn.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [summaryBtn setTitleColor:[UIColor colorWithRed:0.09 green:0.23 blue:0.16 alpha:1.0] forState:UIControlStateNormal];
+    [summaryBtn addTarget:self action:@selector(showCurrentModuleTasks:) forControlEvents:UIControlEventTouchUpInside];
+    summaryBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    self.currentModuleSummaryButton = summaryBtn;
+
+    UIImageSymbolConfiguration *rerunIconCfg = [UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold];
+    UIButton *rerunCurrentBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [rerunCurrentBtn setTitle:@" 重跑当前页" forState:UIControlStateNormal];
+    [rerunCurrentBtn setImage:[UIImage systemImageNamed:@"arrow.clockwise.circle.fill" withConfiguration:rerunIconCfg] forState:UIControlStateNormal];
+    rerunCurrentBtn.titleLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
+    rerunCurrentBtn.tintColor = UIColor.whiteColor;
+    [rerunCurrentBtn setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    rerunCurrentBtn.backgroundColor = [UIColor colorWithRed:0.09 green:0.42 blue:0.24 alpha:1.0];
+    rerunCurrentBtn.layer.cornerRadius = 10;
+    [rerunCurrentBtn addTarget:self action:@selector(rerunCurrentPageTasks:) forControlEvents:UIControlEventTouchUpInside];
+    rerunCurrentBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    self.rerunCurrentButton = rerunCurrentBtn;
+
+    UIButton *rerunAllBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [rerunAllBtn setTitle:@" 重跑全部模块" forState:UIControlStateNormal];
+    [rerunAllBtn setImage:[UIImage systemImageNamed:@"arrow.triangle.2.circlepath.circle.fill" withConfiguration:rerunIconCfg] forState:UIControlStateNormal];
+    rerunAllBtn.titleLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
+    rerunAllBtn.tintColor = [UIColor colorWithRed:0.07 green:0.31 blue:0.18 alpha:1.0];
+    [rerunAllBtn setTitleColor:[UIColor colorWithRed:0.07 green:0.31 blue:0.18 alpha:1.0] forState:UIControlStateNormal];
+    rerunAllBtn.backgroundColor = [UIColor colorWithRed:0.90 green:0.95 blue:0.91 alpha:1.0];
+    rerunAllBtn.layer.cornerRadius = 10;
+    [rerunAllBtn addTarget:self action:@selector(rerunAllModuleTasks:) forControlEvents:UIControlEventTouchUpInside];
+    rerunAllBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    self.rerunAllButton = rerunAllBtn;
+
+    UIStackView *rerunBtnRow = [[UIStackView alloc] initWithArrangedSubviews:@[rerunCurrentBtn, rerunAllBtn]];
+    rerunBtnRow.axis = UILayoutConstraintAxisHorizontal;
+    rerunBtnRow.distribution = UIStackViewDistributionFillEqually;
+    rerunBtnRow.spacing = 10;
+    rerunBtnRow.translatesAutoresizingMaskIntoConstraints = NO;
+
     [self.view addSubview:grabber];
     UIButton *versionButton = [UIButton buttonWithType:UIButtonTypeSystem];
 #if ENABLE_RAIN_CANVAS_PROBE
@@ -2978,8 +3032,11 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     [self.view addSubview:clearButton];
     [self.view addSubview:stats];
     [self.view addSubview:card];
+    [self.view addSubview:rerunCard];
     [self.view addSubview:self.tableView];
     [self.view addSubview:versionButton];
+    [rerunCard addSubview:summaryBtn];
+    [rerunCard addSubview:rerunBtnRow];
     [card addSubview:autoRow];
     [card addSubview:selfRow];
     [card addSubview:rainRow];
@@ -3038,7 +3095,18 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [divider2.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16], [divider2.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16], [divider2.heightAnchor constraintEqualToConstant:1],
         
         [card.bottomAnchor constraintEqualToAnchor:loopRow.bottomAnchor constant:10],
-        [self.tableView.topAnchor constraintEqualToAnchor:card.bottomAnchor constant:8],
+        [rerunCard.topAnchor constraintEqualToAnchor:card.bottomAnchor constant:8],
+        [rerunCard.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
+        [rerunCard.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
+        [summaryBtn.topAnchor constraintEqualToAnchor:rerunCard.topAnchor constant:8],
+        [summaryBtn.leadingAnchor constraintEqualToAnchor:rerunCard.leadingAnchor constant:12],
+        [summaryBtn.trailingAnchor constraintEqualToAnchor:rerunCard.trailingAnchor constant:-12],
+        [rerunBtnRow.topAnchor constraintEqualToAnchor:summaryBtn.bottomAnchor constant:7],
+        [rerunBtnRow.leadingAnchor constraintEqualToAnchor:rerunCard.leadingAnchor constant:12],
+        [rerunBtnRow.trailingAnchor constraintEqualToAnchor:rerunCard.trailingAnchor constant:-12],
+        [rerunBtnRow.heightAnchor constraintEqualToConstant:36],
+        [rerunBtnRow.bottomAnchor constraintEqualToAnchor:rerunCard.bottomAnchor constant:-9],
+        [self.tableView.topAnchor constraintEqualToAnchor:rerunCard.bottomAnchor constant:8],
         [self.tableView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
         [self.tableView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
         [self.tableView.bottomAnchor constraintEqualToAnchor:versionButton.topAnchor constant:-4],
@@ -3116,7 +3184,94 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     } else {
         self.totalLabel.text = [NSString stringWithFormat:@"累计\n%ld g", (long)manager.totalCollectedEnergy];
     }
+    [self updateCurrentModuleBanner];
     [self.tableView reloadData];
+}
+
+- (void)updateCurrentModuleBanner {
+    if (!self.currentModuleSummaryButton) return;
+    AntForestManager *manager = [AntForestManager sharedInstance];
+    NSString *modId = self.currentModuleId.length ? self.currentModuleId : (manager.lastActiveModuleId.length ? manager.lastActiveModuleId : @"UNKNOWN");
+    NSDictionary *summary = [manager taskSnapshotSummaryForModule:modId];
+    NSString *modName = summary[@"moduleName"] ?: @"当前页面";
+    NSInteger total = [summary[@"total"] integerValue];
+    NSInteger pending = [summary[@"pending"] integerValue];
+    NSInteger done = [summary[@"done"] integerValue];
+    NSInteger skipped = [summary[@"skipped"] integerValue];
+    NSString *text = (total > 0)
+        ? [NSString stringWithFormat:@"当前页：%@ · 共 %ld 项（待办 %ld / 完成 %ld / 跳过 %ld）  查看 ›", modName, (long)total, (long)pending, (long)done, (long)skipped]
+        : [NSString stringWithFormat:@"当前页：%@ · 暂未捕获任务明细  查看 ›", modName];
+    [self.currentModuleSummaryButton setTitle:text forState:UIControlStateNormal];
+}
+
+- (void)showCurrentModuleTasks:(UIButton *)sender {
+    AntForestManager *manager = [AntForestManager sharedInstance];
+    NSString *modId = self.currentModuleId.length ? self.currentModuleId : (manager.lastActiveModuleId.length ? manager.lastActiveModuleId : @"UNKNOWN");
+    NSDictionary *summary = [manager taskSnapshotSummaryForModule:modId];
+    NSString *modName = summary[@"moduleName"] ?: @"当前页面";
+    NSArray<NSDictionary *> *tasks = [summary[@"tasks"] isKindOfClass:NSArray.class] ? summary[@"tasks"] : @[];
+    NSMutableString *msg = [NSMutableString string];
+    if (!tasks.count) {
+        [msg appendString:@"当前模块尚未收到任务列表回包。点击下方“立即重跑当前页”可立即拉取并识别本页任务。"];
+    } else {
+        NSUInteger maxShow = MIN(tasks.count, (NSUInteger)20);
+        for (NSUInteger i = 0; i < maxShow; i++) {
+            NSDictionary *t = tasks[i];
+            NSString *st = t[@"status"] ?: @"TODO";
+            NSString *tag = [st isEqualToString:@"CLAIM"] ? @"[待领]" : ([st isEqualToString:@"TODO"] ? @"[待办]" : ([st isEqualToString:@"DONE"] ? @"[完成]" : ([st isEqualToString:@"FAIL"] ? @"[失败]" : @"[跳过]")));
+            NSString *title = t[@"title"] ?: t[@"taskKey"] ?: @"未知任务";
+            NSString *detail = [t[@"detail"] isKindOfClass:NSString.class] ? t[@"detail"] : @"";
+            if (detail.length) {
+                [msg appendFormat:@"%@ %@（%@）\n", tag, title, detail];
+            } else {
+                [msg appendFormat:@"%@ %@\n", tag, title];
+            }
+        }
+        if (tasks.count > maxShow) {
+            [msg appendFormat:@"\n…其余 %lu 项已折叠", (unsigned long)(tasks.count - maxShow)];
+        }
+    }
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"%@ · 任务清单（%lu 项）", modName, (unsigned long)tasks.count] message:msg preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"立即重跑当前页" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        [self rerunCurrentPageTasks:self.rerunCurrentButton];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)rerunCurrentPageTasks:(UIButton *)sender {
+    AntForestManager *manager = [AntForestManager sharedInstance];
+    NSString *modId = self.currentModuleId.length ? self.currentModuleId : (manager.lastActiveModuleId.length ? manager.lastActiveModuleId : @"UNKNOWN");
+    if ([modId isEqualToString:@"UNKNOWN"]) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"未识别当前页面" message:@"当前页面不是支持的活动模块，请先进入蚂蚁森林、芭芭农场、蚂蚁庄园、金豆夺宝、神奇物种、AI摸鱼或保护地后再试，或直接重跑全部已开启模块。" preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"重跑全部模块" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            [self rerunAllModuleTasks:self.rerunAllButton];
+        }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    [manager rerunTasksForModule:modId activeBridge:self.currentPageBridge activeUrl:self.currentPageUrl];
+    if (sender) {
+        NSString *origTitle = @" 重跑当前页";
+        [sender setTitle:@" 已触发重跑" forState:UIControlStateNormal];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [sender setTitle:origTitle forState:UIControlStateNormal];
+        });
+    }
+    [self refresh];
+}
+
+- (void)rerunAllModuleTasks:(UIButton *)sender {
+    [AntForestManager.sharedInstance rerunAllEnabledModules];
+    if (sender) {
+        NSString *origTitle = @" 重跑全部模块";
+        [sender setTitle:@" 已触发全量" forState:UIControlStateNormal];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [sender setTitle:origTitle forState:UIControlStateNormal];
+        });
+    }
+    [self refresh];
 }
 
 - (void)toggleAutoCollect:(UISwitch *)sender {
@@ -3360,6 +3515,64 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 
 @end
 
+static NSString *detectModuleIdForURL(NSURL *url, id controller) {
+    if (!url) return @"UNKNOWN";
+    if ([AntForestManager isManorURL:url]) return @"MANOR";
+    if (isGoldenBeanURL(url)) return @"GOLDENBEAN";
+    if (isFarmURL(url)) return @"FARM";
+    if (isLotteryURL(url)) return @"LOTTERY";
+    if (isPatrolURL(url, controller)) return @"MONOPOLY";
+    if (isAIFishURL(url)) return @"AIFISH";
+    if (isDodoURL(url)) return @"DODO";
+    if (isOceanURL(url)) return @"OCEAN";
+    if (isRewardTaskURL(url)) return @"VITALITY";
+    if (isForestHomeURL(url) && !isEarnEnergyURL(url)) return @"FOREST";
+    return @"UNKNOWN";
+}
+
+static void findTopVisibleModulePage(UIViewController *root, NSString **outModuleId, NSString **outUrl, id *outBridge) {
+    NSString *hitMod = nil;
+    NSString *hitUrl = nil;
+    id hitBridge = nil;
+    if (root) {
+        UIViewController *cur = root;
+        NSMutableArray<UIViewController *> *stack = [NSMutableArray array];
+        NSInteger guard = 0;
+        while (cur && guard++ < 40) {
+            [stack insertObject:cur atIndex:0];
+            if (cur.presentedViewController && ![cur.presentedViewController isKindOfClass:[AntForestLogPanel class]]) {
+                cur = cur.presentedViewController;
+            } else if ([cur isKindOfClass:[UINavigationController class]] && [(UINavigationController *)cur topViewController]) {
+                cur = [(UINavigationController *)cur topViewController];
+            } else if ([cur isKindOfClass:[UITabBarController class]] && [(UITabBarController *)cur selectedViewController]) {
+                cur = [(UITabBarController *)cur selectedViewController];
+            } else if (cur.childViewControllers.count > 0) {
+                cur = cur.childViewControllers.lastObject;
+            } else {
+                break;
+            }
+        }
+        for (UIViewController *vc in stack) {
+            NSURL *u = urlFromController(vc);
+            NSString *m = detectModuleIdForURL(u, vc);
+            if (m.length && ![m isEqualToString:@"UNKNOWN"]) {
+                hitMod = m;
+                hitUrl = u.absoluteString;
+                hitBridge = rewardBridgeFromController(vc) ?: forestBridgeFromController(vc);
+                break;
+            }
+        }
+    }
+    AntForestManager *manager = [AntForestManager sharedInstance];
+    if (!hitMod.length && manager.lastActiveModuleId.length) {
+        hitMod = manager.lastActiveModuleId;
+        hitUrl = manager.lastActivePageUrl;
+    }
+    if (outModuleId) *outModuleId = hitMod ?: @"UNKNOWN";
+    if (outUrl) *outUrl = hitUrl;
+    if (outBridge) *outBridge = hitBridge;
+}
+
 static void showLogPanel(UIButton *button) {
     UIResponder *responder = button;
     while (responder && ![responder isKindOfClass:[UIViewController class]]) responder = responder.nextResponder;
@@ -3367,7 +3580,15 @@ static void showLogPanel(UIButton *button) {
     if (!presenter) presenter = [UIApplication sharedApplication].keyWindow.rootViewController;
     while (presenter.presentedViewController) presenter = presenter.presentedViewController;
     if (!presenter) return;
+    UIViewController *rootVC = button.window.rootViewController ?: [UIApplication sharedApplication].keyWindow.rootViewController ?: presenter;
+    NSString *detectedMod = @"UNKNOWN";
+    NSString *detectedUrl = nil;
+    id detectedBridge = nil;
+    findTopVisibleModulePage(rootVC, &detectedMod, &detectedUrl, &detectedBridge);
     AntForestLogPanel *panel = [[AntForestLogPanel alloc] init];
+    panel.currentModuleId = detectedMod;
+    panel.currentPageUrl = detectedUrl;
+    panel.currentPageBridge = detectedBridge;
     panel.modalPresentationStyle = UIModalPresentationPageSheet;
     if (@available(iOS 16.0, *)) {
         UISheetPresentationControllerDetent *logDetent = [UISheetPresentationControllerDetent customDetentWithIdentifier:@"log" resolver:^CGFloat(id<UISheetPresentationControllerDetentResolutionContext> context) {
@@ -3781,6 +4002,12 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
         return;
     }
 
+    NSString *activeModId = detectModuleIdForURL(url, self);
+    if (activeModId.length && ![activeModId isEqualToString:@"UNKNOWN"]) {
+        manager.lastActiveModuleId = activeModId;
+        manager.lastActivePageUrl = url.absoluteString;
+    }
+
     BOOL earnEnergy = isEarnEnergyURL(url);
     BOOL forestHome = isForestHomeURL(url) && !earnEnergy;
     BOOL isSelfHome = isSelfForestHomeURL(url) && !earnEnergy;
@@ -3958,13 +4185,18 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
             manager.farmH5Url = url.absoluteString;
         }
         if (manager.enableAutoFarmTasks) {
-            NSLog(@"[AntForestPort] 🌾 进入芭芭农场，已就绪 Bridge: %@", bridge);
-            [manager recordStage:@"芭芭农场：进入农场，已就绪 Bridge，开始监听与调度任务/肥料..."];
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(800 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
-                [manager queryFarmTaskListWithForce:YES];
-                [manager openFarmTaskPanelOnWebView];
-                [manager claimAllVisibleFarmRewardsOnWebView];
-            });
+            static NSTimeInterval sLastFarmEntryLogAt = 0;
+            NSTimeInterval nowFarmEntry = [[NSDate date] timeIntervalSince1970];
+            if (nowFarmEntry - sLastFarmEntryLogAt >= 15.0) {
+                sLastFarmEntryLogAt = nowFarmEntry;
+                NSLog(@"[AntForestPort] 🌾 进入芭芭农场，已就绪 Bridge: %@", bridge);
+                [manager recordStage:@"芭芭农场：进入农场，已就绪 Bridge，开始监听与调度任务/肥料..."];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(800 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                    [manager queryFarmTaskListWithForce:YES];
+                    [manager openFarmTaskPanelOnWebView];
+                    [manager claimAllVisibleFarmRewardsOnWebView];
+                });
+            }
         }
         if (manager.enableAutoGoldenBean) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2500 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
