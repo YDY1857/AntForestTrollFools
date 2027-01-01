@@ -2737,6 +2737,21 @@ static NSObject *afModuleSnapshotLock(void) {
     return sSnapLock;
 }
 
+static NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, NSDictionary *> *> *sModuleAdBrowseTasks = nil;
+static NSMutableArray<NSDictionary *> *sAdPilotQueue = nil;
+static NSUInteger sAdPilotRunToken = 0;
+static NSString *sAdPilotModuleId = nil;
+static NSTimeInterval sLastAIFishRescueOkLogAt = 0;
+
+static NSObject *afAdBrowseLock(void) {
+    static NSObject *sAdLock = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        sAdLock = [[NSObject alloc] init];
+    });
+    return sAdLock;
+}
+
 static NSString *afModuleIdFromSceneCode(NSString *sceneCode) {
     NSString *sc = [sceneCode isKindOfClass:NSString.class] ? sceneCode.uppercaseString : @"";
     if ([sc containsString:@"FARM"] || [sc containsString:@"ORCHARD"] || [sc isEqualToString:@"10021"] || [sc isEqualToString:@"3646"] || [sc hasPrefix:@"BABA_"]) {
@@ -2748,7 +2763,7 @@ static NSString *afModuleIdFromSceneCode(NSString *sceneCode) {
     if ([sc containsString:@"MANOR"] || [sc containsString:@"ANTFARM_"]) return @"MANOR";
     if ([sc containsString:@"GOLDEN_BEAN"] || [sc containsString:@"GOLDENBEAN"] || [sc containsString:@"ZHIMA"]) return @"GOLDENBEAN";
     if ([sc containsString:@"MONOPOLY"] || [sc containsString:@"HSDWY"]) return @"MONOPOLY";
-    if ([sc containsString:@"AIFISH"] && ![sc containsString:@"RESCUE"]) return @"AIFISH";
+    if ([sc containsString:@"AIFISH"]) return @"AIFISH";
     if ([sc containsString:@"ANTDODO"] || [sc containsString:@"DODO"]) return @"DODO";
     if ([sc containsString:@"RESCUE"] || [sc containsString:@"OCEAN"]) return @"OCEAN";
     if ([sc containsString:@"DRAW"] || [sc containsString:@"LOTTERY"]) return @"LOTTERY";
@@ -2784,10 +2799,10 @@ static BOOL afKeyMatchesModule(NSString *key, NSString *moduleId) {
         return [key.uppercaseString containsString:@"GOLDEN_BEAN"] || [key.uppercaseString containsString:@"GOLDENBEAN"] || [key.uppercaseString containsString:@"XLIGHT_MIXED"];
     }
     if ([upperMod isEqualToString:@"OCEAN"]) {
-        return [key.uppercaseString containsString:@"OCEAN"] || [key.uppercaseString containsString:@"RESCUE"];
+        return ([key.uppercaseString containsString:@"OCEAN"] || [key.uppercaseString containsString:@"RESCUE"]) && ![key.uppercaseString containsString:@"AIFISH"];
     }
     if ([upperMod isEqualToString:@"AIFISH"]) {
-        return [key.uppercaseString containsString:@"AIFISH"] && ![key.uppercaseString containsString:@"RESCUE"];
+        return [key.uppercaseString containsString:@"AIFISH"];
     }
     if ([upperMod isEqualToString:@"FARM"]) {
         NSString *pu = prefix.uppercaseString;
@@ -6460,6 +6475,11 @@ static NSString *afUrlEncodeQueryComponent(NSString *str) {
             NSString *argOrchardDrawFinish = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.finishTaskantorchard\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"outBizNo\":\"%@\",\"sceneCode\":\"%@\",\"source\":\"antorchard\",\"taskType\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", outBizNo, scene, taskType, cbFarmDrawFin];
             [self safeFlushBridge:bridge message:argOrchardDrawFinish url:url];
         } else {
+            BOOL isNumericTbScene = ([scene isEqualToString:@"3646"] || [scene isEqualToString:@"10021"]);
+            if (isNumericTbScene) {
+                // 数字场景 3646/10021 不支持 antiep.finishTask 亦不支持 finishTaskopengreen（必报 400000001），交由 triggerFarmTbTask 闭环
+                return;
+            }
             NSString *effectiveUid = self.myUserId.length ? self.myUserId : ([[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"");
             NSString *farmOutBiz = [NSString stringWithFormat:@"%@%@", effectiveUid, timeStamp];
             NSString *cbFarmFin = [NSString stringWithFormat:@"rpc_af_farm_fin_%@.%@", timeStamp, randNum];
@@ -6467,13 +6487,10 @@ static NSString *afUrlEncodeQueryComponent(NSString *str) {
             NSString *argOrchardFinish = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.finishTask\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"outBizNo\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"%@\",\"source\":\"ANTFARM_ORCHARD\",\"taskType\":\"%@\",\"userId\":\"%@\",\"version\":\"20250812.01\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", farmOutBiz, scene, taskType, effectiveUid, cbFarmFin];
             [self safeFlushBridge:bridge message:argOrchardFinish url:url];
             
-            BOOL isNumericTbScene = ([scene isEqualToString:@"3646"] || [scene isEqualToString:@"10021"]);
-            if (!isNumericTbScene) {
-                NSString *cbFarmOgFin = [NSString stringWithFormat:@"rpc_af_farm_ogfin_%@.%@", timeStamp, [AntForestManager getNumberRandom:15]];
-                afRegisterTaskRpcMeta(cbFarmOgFin, scene, taskType, title, NO, NO, @"H5");
-                NSString *argFarmOgFinish = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.finishTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"outBizNo\":\"%@_og\",\"requestType\":\"H5\",\"source\":\"BABA_FARM\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, taskType, outBizNo, cbFarmOgFin];
-                [self safeFlushBridge:bridge message:argFarmOgFinish url:url];
-            }
+            NSString *cbFarmOgFin = [NSString stringWithFormat:@"rpc_af_farm_ogfin_%@.%@", timeStamp, [AntForestManager getNumberRandom:15]];
+            afRegisterTaskRpcMeta(cbFarmOgFin, scene, taskType, title, NO, NO, @"H5");
+            NSString *argFarmOgFinish = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.finishTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"outBizNo\":\"%@_og\",\"requestType\":\"H5\",\"source\":\"BABA_FARM\"}],\"getResponse\":true},\"callbackId\":\"%@\"}]", scene, taskType, outBizNo, cbFarmOgFin];
+            [self safeFlushBridge:bridge message:argFarmOgFinish url:url];
             
             if ([taskType.uppercaseString containsString:@"DENGHUO"] || [taskType.uppercaseString containsString:@"XLIGHT"]) {
                 NSString *capFarmScene = [scene copy];
@@ -6633,14 +6650,16 @@ static NSString *afUrlEncodeQueryComponent(NSString *str) {
             NSString *argOrchardDrawAward = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.receiveTaskAwardantorchard\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"ignoreLimit\":true,\"requestType\":\"RPC\",\"sceneCode\":\"%@\",\"source\":\"antorchard\",\"taskType\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", scene, pureTaskType, timeStamp, randNum];
             [self safeFlushBridge:bridge message:argOrchardDrawAward url:url];
         } else {
+            BOOL isNumericTbScene = ([scene isEqualToString:@"3646"] || [scene isEqualToString:@"10021"]);
+            if (isNumericTbScene) {
+                // 数字场景 3646/10021 仅走 triggerFarmTbTask 领奖，避免 antiep/opengreen 报 400000001
+                return;
+            }
             NSString *argOrchardAward = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.receiveTaskAward\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"ignoreLimit\":false,\"requestType\":\"NORMAL\",\"sceneCode\":\"%@\",\"source\":\"ch_appcenter__chsub_9patch\",\"taskType\":\"%@\",\"version\":\"20250812.01\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", scene, pureTaskType, timeStamp, randNum];
             [self safeFlushBridge:bridge message:argOrchardAward url:url];
             
-            BOOL isNumericTbScene = ([scene isEqualToString:@"3646"] || [scene isEqualToString:@"10021"]);
-            if (!isNumericTbScene) {
-                NSString *argFarmOgAward = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.receiveTaskAwardopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"ignoreLimit\":false,\"requestType\":\"RPC\",\"source\":\"BABA_FARM\"}],\"getResponse\":true},\"callbackId\":\"rpc_af_farm_ogrcv_%@.%@\"}]", scene, pureTaskType, timeStamp, [AntForestManager getNumberRandom:15]];
-                [self safeFlushBridge:bridge message:argFarmOgAward url:url];
-            }
+            NSString *argFarmOgAward = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.receiveTaskAwardopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"%@\",\"taskType\":\"%@\",\"ignoreLimit\":false,\"requestType\":\"RPC\",\"source\":\"BABA_FARM\"}],\"getResponse\":true},\"callbackId\":\"rpc_af_farm_ogrcv_%@.%@\"}]", scene, pureTaskType, timeStamp, [AntForestManager getNumberRandom:15]];
+            [self safeFlushBridge:bridge message:argFarmOgAward url:url];
         }
         return;
     }
@@ -8292,13 +8311,19 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             if (fishBridge && isPendingAIFishRescueResp && [data[@"success"] boolValue]) {
                 sAIFishRescuePendingAt = 0;
                 sAIFishExhaustedUntil = 0;
-                [self recordStage:@"AI摸鱼：已自动寻回/解救小鱼，正在重新拉取可用摸鱼次数..."];
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    NSString *tsReFish = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
-                    NSString *uidRe = [NSString stringWithFormat:@"%@mql%@", [AntForestManager getNumberRandom:8], [AntForestManager getNumberRandom:4]];
-                    NSString *argReHome = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"alipay.antaifish.h5.homepage\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"source\":\"ANT_OCEAN\",\"uniqueId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_af_aifish_home_%@.%@\"}]", uidRe, tsReFish, [AntForestManager getNumberRandom:12]];
-                    [self safeFlushBridge:fishBridge message:argReHome url:fishUrl];
-                });
+                if ([self.lastRpcOperationType containsString:@"rescueFish"]) {
+                    self.lastRpcOperationType = nil;
+                }
+                if (nowFish - sLastAIFishRescueOkLogAt >= 30.0) {
+                    sLastAIFishRescueOkLogAt = nowFish;
+                    [self recordStage:@"AI摸鱼：已自动寻回/解救小鱼，正在重新拉取可用摸鱼次数..."];
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        NSString *tsReFish = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
+                        NSString *uidRe = [NSString stringWithFormat:@"%@mql%@", [AntForestManager getNumberRandom:8], [AntForestManager getNumberRandom:4]];
+                        NSString *argReHome = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"alipay.antaifish.h5.homepage\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"source\":\"ANT_OCEAN\",\"uniqueId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_af_aifish_home_%@.%@\"}]", uidRe, tsReFish, [AntForestManager getNumberRandom:12]];
+                        [self safeFlushBridge:fishBridge message:argReHome url:fishUrl];
+                    });
+                }
             }
             
             id rawRemainTouchPre = interactVO[@"remainTouchChance"] ?: myFish[@"remainTouchChance"] ?: data[@"remainTouchChance"] ?: data[@"touchChance"] ?: data[@"remainTouchCount"];
@@ -8464,7 +8489,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                         saveDailyTaskCache();
                     }
                     if (shouldLogClaimSuccess) {
-                        NSString *moduleTag = ([resolvedKey containsString:@"FARM"] || [resolvedKey containsString:@"ORCHARD"] || [resolvedKey hasPrefix:@"3646:"] || [resolvedKey hasPrefix:@"10021:"] || [resolvedKey hasPrefix:@"BABA_"]) ? @"芭芭农场" : (([resolvedKey containsString:@"DRAW"] || [resolvedKey containsString:@"LOTTERY"]) ? @"森林寻宝" : (([resolvedKey containsString:@"MONOPOLY"] || [resolvedKey containsString:@"HSDWY"]) ? @"新版保护地" : (([resolvedKey containsString:@"RESCUE"] || [resolvedKey containsString:@"OCEAN"]) ? @"神奇海洋" : ([resolvedKey containsString:@"AIFISH"] ? @"AI摸鱼" : (([resolvedKey containsString:@"ANTDODO"] || [resolvedKey containsString:@"DODO"]) ? @"神奇物种" : ([resolvedKey containsString:@"acc_task"] ? @"阶梯大奖" : @"领奖励"))))));
+                        NSString *moduleTag = ([resolvedKey containsString:@"FARM"] || [resolvedKey containsString:@"ORCHARD"] || [resolvedKey hasPrefix:@"3646:"] || [resolvedKey hasPrefix:@"10021:"] || [resolvedKey hasPrefix:@"BABA_"]) ? @"芭芭农场" : (([resolvedKey containsString:@"DRAW"] || [resolvedKey containsString:@"LOTTERY"]) ? @"森林寻宝" : (([resolvedKey containsString:@"MONOPOLY"] || [resolvedKey containsString:@"HSDWY"]) ? @"新版保护地" : ([resolvedKey containsString:@"AIFISH"] ? @"AI摸鱼" : (([resolvedKey containsString:@"RESCUE"] || [resolvedKey containsString:@"OCEAN"]) ? @"神奇海洋" : (([resolvedKey containsString:@"ANTDODO"] || [resolvedKey containsString:@"DODO"]) ? @"神奇物种" : ([resolvedKey containsString:@"acc_task"] ? @"阶梯大奖" : @"领奖励"))))));
                         if (isRightsSuccess) {
                             NSDictionary *tcVO = [data[@"taskConfigResultVO"] isKindOfClass:NSDictionary.class] ? data[@"taskConfigResultVO"] : ([args[@"taskConfigResultVO"] isKindOfClass:NSDictionary.class] ? args[@"taskConfigResultVO"] : nil);
                             NSString *awardType = tcVO[@"awardType"] ?: @"";
@@ -8647,7 +8672,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 // 导流任务已完成 H5 -> RPC 双通道尝试，仍失败则仅记录跳过而不加入失败黑名单
                 return;
             }
-            NSString *moduleTag = ([resolvedKey containsString:@"FARM"] || [resolvedKey containsString:@"ORCHARD"] || [resolvedKey hasPrefix:@"3646:"] || [resolvedKey hasPrefix:@"10021:"] || [resolvedKey hasPrefix:@"BABA_"]) ? @"芭芭农场" : (([resolvedKey containsString:@"DRAW"] || [resolvedKey containsString:@"LOTTERY"]) ? @"森林寻宝" : (([resolvedKey containsString:@"MONOPOLY"] || [resolvedKey containsString:@"HSDWY"]) ? @"新版保护地" : (([resolvedKey containsString:@"RESCUE"] || [resolvedKey containsString:@"OCEAN"]) ? @"神奇海洋" : ([resolvedKey containsString:@"AIFISH"] ? @"AI摸鱼" : (([resolvedKey containsString:@"ANTDODO"] || [resolvedKey containsString:@"DODO"]) ? @"神奇物种" : @"领奖励")))));
+            NSString *moduleTag = ([resolvedKey containsString:@"FARM"] || [resolvedKey containsString:@"ORCHARD"] || [resolvedKey hasPrefix:@"3646:"] || [resolvedKey hasPrefix:@"10021:"] || [resolvedKey hasPrefix:@"BABA_"]) ? @"芭芭农场" : (([resolvedKey containsString:@"DRAW"] || [resolvedKey containsString:@"LOTTERY"]) ? @"森林寻宝" : (([resolvedKey containsString:@"MONOPOLY"] || [resolvedKey containsString:@"HSDWY"]) ? @"新版保护地" : ([resolvedKey containsString:@"AIFISH"] ? @"AI摸鱼" : (([resolvedKey containsString:@"RESCUE"] || [resolvedKey containsString:@"OCEAN"]) ? @"神奇海洋" : (([resolvedKey containsString:@"ANTDODO"] || [resolvedKey containsString:@"DODO"]) ? @"神奇物种" : @"领奖励")))));
             BOOL alreadyFailed = NO;
             if (resolvedKey.length) {
                 @synchronized(self) {
@@ -9215,12 +9240,12 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                     }
                 }
                 NSString *moduleTag = @"森林寻宝/任务中心";
-                if ([sceneCode containsString:@"OCEAN"] || [sceneCode containsString:@"RESCUE"]) {
+                if ([sceneCode containsString:@"AIFISH"]) {
+                    moduleTag = @"AI摸鱼";
+                } else if ([sceneCode containsString:@"OCEAN"] || [sceneCode containsString:@"RESCUE"]) {
                     moduleTag = @"神奇海洋";
                 } else if ([sceneCode containsString:@"FARM"] || [sceneCode containsString:@"ORCHARD"] || [sceneCode isEqualToString:@"10021"] || [sceneCode isEqualToString:@"3646"] || [sceneCode hasPrefix:@"BABA_"]) {
                     moduleTag = @"芭芭农场";
-                } else if ([sceneCode containsString:@"AIFISH"]) {
-                    moduleTag = @"AI摸鱼";
                 } else if ([sceneCode containsString:@"ANTDODO"] || [sceneCode containsString:@"DODO"]) {
                     moduleTag = @"神奇物种";
                 } else if ([sceneCode containsString:@"MONOPOLY"] || [sceneCode containsString:@"HSDWY"]) {
@@ -9488,10 +9513,10 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             sSerialRoutineHadWork = YES;
             NSString *targetScene = newlyParsedTasks.firstObject[@"sceneCode"] ?: (accTasks.firstObject[@"sceneCode"] ?: respSceneCode);
             NSString *planningPrefix = @"领奖励与森林寻宝";
-            if ([targetScene containsString:@"RESCUE"] || [targetScene containsString:@"OCEAN"]) {
-                planningPrefix = @"神奇海洋";
-            } else if ([targetScene containsString:@"AIFISH"]) {
+            if ([targetScene containsString:@"AIFISH"]) {
                 planningPrefix = @"AI摸鱼";
+            } else if ([targetScene containsString:@"RESCUE"] || [targetScene containsString:@"OCEAN"]) {
+                planningPrefix = @"神奇海洋";
             } else if ([targetScene containsString:@"FARM"] || [targetScene containsString:@"ORCHARD"]) {
                 planningPrefix = @"芭芭农场";
             } else if ([targetScene containsString:@"MONOPOLY"] || [targetScene containsString:@"HSDWY"]) {
@@ -10679,6 +10704,10 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                                           [taskId.uppercaseString containsString:@"XLIGHT"] ||
                                           [taskId.uppercaseString containsString:@"DENGHUO"] ||
                                           [manorJumpUrl containsString:@"2060090000304921"]);
+                    if (isManorAdTask && manorJumpUrl.length > 0) {
+                        NSInteger remainManorRounds = (mRightsLimit > mRightsTimes) ? MAX(1, mRightsLimit - mRightsTimes) : 1;
+                        [self recordAdBrowseTaskForModule:@"MANOR" taskKey:[NSString stringWithFormat:@"ANTFARM_FOOD_TASK:%@", bizKey] title:title jumpUrl:manorJumpUrl browseSeconds:19 remainRounds:remainManorRounds];
+                    }
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((taskDelayIndex * 1800 + 500) * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
                         [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：正在完成浏览任务“%@”...", tTitle]];
                         [self doManorFarmTaskWithBizKey:tBizKey];
@@ -14345,14 +14374,45 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
                 if (![tObj isKindOfClass:NSDictionary.class]) continue;
                 NSDictionary *t = (NSDictionary *)tObj;
                 NSString *taskId = [t[@"taskId"] isKindOfClass:NSString.class] ? t[@"taskId"] : @"";
+                if (!taskId.length) continue;
                 NSString *status = [t[@"taskStatus"] isKindOfClass:NSString.class] ? t[@"taskStatus"] : @"";
-                BOOL claimable = [status isEqualToString:@"FINISHED"] || [status isEqualToString:@"COMPLETED"] || [status isEqualToString:@"TO_RECEIVE"];
-                if (!taskId.length || !claimable) continue;
                 NSString *parsedType = afGbParseTaskType(t);
                 NSString *sc = [t[@"sceneCode"] isKindOfClass:NSString.class] ? t[@"sceneCode"] : @"GOLDEN_BEAN_MASTER_TASK";
                 NSDictionary *dc = [t[@"taskDisplayConfig"] isKindOfClass:NSDictionary.class] ? t[@"taskDisplayConfig"] : nil;
                 NSString *title = [dc[@"title"] isKindOfClass:NSString.class] ? dc[@"title"] : taskId;
-                NSString *claimFlag = [NSString stringWithFormat:@"stclaim_%@_%ld", taskId, (long)[t[@"rightsTimes"] integerValue]];
+                NSString *desc = [dc[@"desc"] isKindOfClass:NSString.class] ? dc[@"desc"] : @"";
+                NSString *cfgType = [dc[@"type"] isKindOfClass:NSString.class] ? dc[@"type"] : @"";
+                NSString *targetUrl = [dc[@"targetUrl"] isKindOfClass:NSString.class] ? dc[@"targetUrl"] : @"";
+                NSInteger rTimes = [t[@"rightsTimes"] integerValue];
+                NSInteger rLimit = [t[@"rightsTimesLimit"] integerValue];
+                NSString *snapKey = [NSString stringWithFormat:@"%@:%@", sc, parsedType];
+                if ([status isEqualToString:@"RECEIVED"]) {
+                    [self recordModuleTaskSnapshot:@"GOLDENBEAN" taskKey:snapKey title:title status:@"DONE" detail:@"已完成"];
+                    continue;
+                }
+                BOOL claimable = [status isEqualToString:@"FINISHED"] || [status isEqualToString:@"COMPLETED"] || [status isEqualToString:@"TO_RECEIVE"];
+                if (claimable) {
+                    [self recordModuleTaskSnapshot:@"GOLDENBEAN" taskKey:snapKey title:title status:@"CLAIM" detail:@"待领金豆"];
+                } else if (afGbIsHardBlockedTask(cfgType, taskId, title, desc)) {
+                    [self recordModuleTaskSnapshot:@"GOLDENBEAN" taskKey:snapKey title:title status:@"SKIP" detail:@"本地过滤"];
+                } else {
+                    BOOL stIsXlight = [taskId.uppercaseString containsString:@"XLIGHT"] ||
+                                      [parsedType.uppercaseString containsString:@"XLIGHT"] ||
+                                      [cfgType.uppercaseString containsString:@"XLIGHT"] ||
+                                      [title containsString:@"猜一猜"] ||
+                                      [title containsString:@"逛好物"] ||
+                                      [title containsString:@"精选商品"] ||
+                                      [title containsString:@"精选好物"] ||
+                                      [title containsString:@"精选好货"] ||
+                                      [title containsString:@"逛一逛精选"] ||
+                                      [desc containsString:@"浏览15秒"];
+                    [self recordModuleTaskSnapshot:@"GOLDENBEAN" taskKey:snapKey title:title status:@"TODO" detail:(stIsXlight ? @"需滑屏广告" : @"待执行")];
+                    if (stIsXlight && targetUrl.length > 0 && ![title containsString:@"猜一猜"]) {
+                        [self recordAdBrowseTaskForModule:@"GOLDENBEAN" taskKey:snapKey title:title jumpUrl:targetUrl browseSeconds:19 remainRounds:MAX(1, (rLimit > rTimes) ? (rLimit - rTimes) : 1)];
+                    }
+                }
+                if (!claimable) continue;
+                NSString *claimFlag = [NSString stringWithFormat:@"stclaim_%@_%ld", taskId, (long)rTimes];
                 if ([sGbDoneFlags containsObject:claimFlag]) continue;
                 [sGbDoneFlags addObject:claimFlag];
                 double delaySec = 0.4 + claimIdx * 0.9;
@@ -14540,8 +14600,12 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
                                     [parsedTaskType.uppercaseString containsString:@"XLIGHT"] ||
                                     [cfgType.uppercaseString containsString:@"XLIGHT"] ||
                                     [title containsString:@"猜一猜"] ||
+                                    [title containsString:@"逛好物"] ||
+                                    [title containsString:@"精选商品"] ||
                                     [title containsString:@"精选好物"] ||
-                                    [title containsString:@"精选好货"];
+                                    [title containsString:@"精选好货"] ||
+                                    [title containsString:@"逛一逛精选"] ||
+                                    [desc containsString:@"浏览15秒"];
                     BOOL isGameZh = [cfgType isEqualToString:@"GAME_ZH"];
                     BOOL isTpJump = !isXlight && targetUrl.length > 0 && (
                         [playType containsString:@"CALL_APP_OUT_TASK"] ||
@@ -14555,6 +14619,14 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
                     );
                     NSString *gAppId = afExtractUrlParam(targetUrl, @"appId");
                     BOOL isGameLink = !isXlight && isGameZh && !isTpJump && targetUrl.length > 0 && ([gAppId hasPrefix:@"2021"] || [gAppId hasPrefix:@"206017"]);
+                    
+                    // 始终写入模块快照与待滑屏广告任务缓存（不被 sGbDoneFlags 跳过遮蔽）
+                    NSString *gbSnapKey = [NSString stringWithFormat:@"%@:%@", sceneCode, parsedTaskType];
+                    if (isXlight && targetUrl.length > 0 && ![title containsString:@"猜一猜"]) {
+                        [self recordAdBrowseTaskForModule:@"GOLDENBEAN" taskKey:gbSnapKey title:title jumpUrl:targetUrl browseSeconds:19 remainRounds:MAX(1, (rLimit > rTimes) ? (rLimit - rTimes) : 1)];
+                    }
+                    NSString *snapDetail = isTpJump ? @"跨端回调" : (isGameLink ? @"小游戏链接" : (isXlight ? @"需滑屏广告" : @"待执行"));
+                    [self recordModuleTaskSnapshot:@"GOLDENBEAN" taskKey:gbSnapKey title:title status:@"TODO" detail:snapDetail];
                     
                     NSString *tryFlag = [NSString stringWithFormat:@"task_%@_%ld", taskId, (long)rTimes];
                     if ([sGbDoneFlags containsObject:tryFlag]) continue;
@@ -15162,6 +15234,10 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
                             }
                         }
                         [self recordModuleTaskSnapshot:@"FARM" taskKey:taskKey title:taskTitle status:@"TODO" detail:awardDesc];
+                        NSString *upperFarmTt = taskType.uppercaseString;
+                        if (jumpUrl.length > 0 && ([upperFarmTt containsString:@"DENGHUO"] || [upperFarmTt containsString:@"XLIGHT"] || [jumpUrl containsString:@"2060090000304921"])) {
+                            [self recordAdBrowseTaskForModule:@"FARM" taskKey:taskKey title:taskTitle jumpUrl:jumpUrl browseSeconds:19 remainRounds:MAX(1, (rLimit > rTimes) ? (rLimit - rTimes) : 1)];
+                        }
                         NSInteger seconds = extractTaskBrowseSeconds(t, displayConfig ?: bizInfo, taskTitle);
                         if (seconds <= 0) {
                             BOOL isInstantAction = [actionType isEqualToString:@"TRIGGER"] || [actionType isEqualToString:@"ADD_HOME"] || [actionType isEqualToString:@"PUSH_SUBSCRIBE"];
@@ -16882,6 +16958,223 @@ static BOOL oceanPlanLoggedThisRound = NO;
 - (void)resetDailyFailedTasksAndRescan {
     [self recordStage:@"诊断探针：正在清空当日失败缓存并重跑所有已开启模块..."];
     [self rerunAllEnabledModules];
+}
+
+#pragma mark - 浏览广告自动滑屏托管队列
+
+- (void)recordAdBrowseTaskForModule:(NSString *)moduleId taskKey:(NSString *)taskKey title:(NSString *)title jumpUrl:(NSString *)jumpUrl browseSeconds:(NSInteger)seconds remainRounds:(NSInteger)remainRounds {
+    if (!moduleId.length || !taskKey.length || !jumpUrl.length) return;
+    if (![jumpUrl hasPrefix:@"alipays://"] && ![jumpUrl hasPrefix:@"http://"] && ![jumpUrl hasPrefix:@"https://"]) return;
+    NSString *normMod = moduleId.uppercaseString;
+    NSInteger clampedSec = (seconds >= 10 && seconds <= 40) ? seconds : 19;
+    NSInteger clampedRounds = (remainRounds >= 1) ? MIN(remainRounds, 10) : 1;
+    NSDictionary *item = @{
+        @"moduleId": normMod,
+        @"taskKey": taskKey,
+        @"title": title.length ? title : taskKey,
+        @"jumpUrl": jumpUrl,
+        @"browseSeconds": @(clampedSec),
+        @"remainRounds": @(clampedRounds),
+        @"ts": @([[NSDate date] timeIntervalSince1970])
+    };
+    @synchronized (afAdBrowseLock()) {
+        if (!sModuleAdBrowseTasks) {
+            sModuleAdBrowseTasks = [NSMutableDictionary dictionary];
+        }
+        NSMutableDictionary *bucket = sModuleAdBrowseTasks[normMod];
+        if (!bucket) {
+            bucket = [NSMutableDictionary dictionary];
+            sModuleAdBrowseTasks[normMod] = bucket;
+        }
+        bucket[taskKey] = item;
+    }
+}
+
+- (void)clearAdBrowseTasksForModule:(NSString *)moduleId {
+    if (!moduleId.length) return;
+    @synchronized (afAdBrowseLock()) {
+        [sModuleAdBrowseTasks removeObjectForKey:moduleId.uppercaseString];
+    }
+}
+
+- (NSArray<NSDictionary *> *)pendingAdBrowseTasksForModule:(NSString *)moduleId {
+    NSString *normMod = (moduleId.length ? moduleId.uppercaseString : @"UNKNOWN");
+    NSArray<NSString *> *mods = @[normMod];
+    if ([normMod isEqualToString:@"FOREST"] || [normMod isEqualToString:@"UNKNOWN"]) {
+        mods = @[@"GOLDENBEAN", @"FARM", @"MANOR", @"VITALITY", @"LOTTERY"];
+    }
+    NSMutableArray<NSDictionary *> *out = [NSMutableArray array];
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    @synchronized (afAdBrowseLock()) {
+        for (NSString *m in mods) {
+            NSDictionary *bucket = sModuleAdBrowseTasks[m];
+            for (NSDictionary *entry in bucket.allValues) {
+                if (![entry isKindOfClass:NSDictionary.class]) continue;
+                NSTimeInterval ts = [entry[@"ts"] doubleValue];
+                if (now - ts > 43200.0) continue;
+                [out addObject:entry];
+            }
+        }
+    }
+    [out sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [(a[@"title"] ?: @"") compare:(b[@"title"] ?: @"")];
+    }];
+    return out;
+}
+
+- (void)launchNextAdBrowseStepWithToken:(NSUInteger)token {
+    NSDictionary *step = nil;
+    NSInteger currentIdx = 0;
+    NSInteger totalCount = 0;
+    @synchronized (afAdBrowseLock()) {
+        if (!self.adBrowseAutoPilotActive || token != sAdPilotRunToken) return;
+        if (!sAdPilotQueue.count) {
+            step = nil;
+        } else {
+            step = sAdPilotQueue.firstObject;
+            [sAdPilotQueue removeObjectAtIndex:0];
+            currentIdx = self.adBrowseAutoPilotTotalCount - (NSInteger)sAdPilotQueue.count;
+            totalCount = self.adBrowseAutoPilotTotalCount;
+        }
+    }
+    if (!step) {
+        [self stopAdBrowseAutoPilotWithReason:@"本批次广告滑屏浏览已全部完成，请查看任务领奖"];
+        return;
+    }
+    NSString *title = step[@"title"] ?: @"广告浏览任务";
+    NSString *jumpUrl = step[@"jumpUrl"] ?: @"";
+    NSInteger browseSec = MAX((NSInteger)15, [step[@"browseSeconds"] integerValue] ?: 19);
+    self.adBrowseAutoPilotTitle = title;
+    self.adBrowseAutoPilotCurrentIndex = currentIdx;
+    self.adBrowseAutoPilotSeconds = browseSec;
+    self.adBrowseAutoPilotLastLaunchAt = [[NSDate date] timeIntervalSince1970];
+    
+    NSURL *targetUrl = [NSURL URLWithString:jumpUrl];
+    if (!targetUrl) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self launchNextAdBrowseStepWithToken:token];
+        });
+        return;
+    }
+    [self recordStage:[NSString stringWithFormat:@"广告滑屏：开始第 %ld/%ld 轮“%@”（自动滑屏 %lds）", (long)currentIdx, (long)totalCount, title, (long)browseSec]];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"AFAdAutoPilotStateChanged" object:nil];
+        [[UIApplication sharedApplication] openURL:targetUrl options:@{} completionHandler:^(BOOL success) {
+            if (!success) {
+                [self recordStage:[NSString stringWithFormat:@"广告滑屏：无法打开“%@”，自动跳过至下一项", title]];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    [self launchNextAdBrowseStepWithToken:token];
+                });
+            }
+        }];
+    });
+    // 单步看门狗：若未正常回调则自动推进下一步，防止卡死
+    NSTimeInterval watchdogSec = browseSec + 16.0;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(watchdogSec * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        BOOL shouldAdvance = NO;
+        @synchronized (afAdBrowseLock()) {
+            if (self.adBrowseAutoPilotActive && token == sAdPilotRunToken && self.adBrowseAutoPilotCurrentIndex == currentIdx) {
+                shouldAdvance = YES;
+            }
+        }
+        if (shouldAdvance) {
+            [self recordStage:[NSString stringWithFormat:@"广告滑屏：第 %ld/%ld 轮超时，自动推进下一项", (long)currentIdx, (long)totalCount]];
+            [self launchNextAdBrowseStepWithToken:token];
+        }
+    });
+}
+
+- (void)startAdBrowseAutoPilotForModule:(NSString *)moduleId {
+    NSString *mod = (moduleId.length ? moduleId.uppercaseString : (self.lastActiveModuleId.length ? self.lastActiveModuleId.uppercaseString : @"UNKNOWN"));
+    NSArray<NSDictionary *> *candidates = [self pendingAdBrowseTasksForModule:mod];
+    if (!candidates.count) {
+        [self recordStage:@"广告滑屏：暂未发现带跳转链接的待滑屏广告任务，已先触发刷新任务列表"];
+        [self rerunTasksForModule:mod activeBridge:nil activeUrl:nil];
+        return;
+    }
+    NSMutableArray<NSDictionary *> *expanded = [NSMutableArray array];
+    const NSInteger kMaxRoundsPerPilot = 10;
+    // 轮转展开各广告任务（最多 10 轮，避免单次托管过长）
+    NSInteger maxSingle = 1;
+    for (NSDictionary *c in candidates) {
+        NSInteger rr = [c[@"remainRounds"] integerValue];
+        if (rr > maxSingle) maxSingle = rr;
+    }
+    for (NSInteger r = 0; r < maxSingle && (NSInteger)expanded.count < kMaxRoundsPerPilot; r++) {
+        for (NSDictionary *c in candidates) {
+            if ((NSInteger)expanded.count >= kMaxRoundsPerPilot) break;
+            if (r < MAX((NSInteger)1, [c[@"remainRounds"] integerValue])) {
+                [expanded addObject:c];
+            }
+        }
+    }
+    NSUInteger myToken = 0;
+    @synchronized (afAdBrowseLock()) {
+        sAdPilotQueue = [expanded mutableCopy];
+        sAdPilotModuleId = [mod copy];
+        myToken = ++sAdPilotRunToken;
+        self.adBrowseAutoPilotActive = YES;
+        self.adBrowseAutoPilotTotalCount = (NSInteger)expanded.count;
+        self.adBrowseAutoPilotCurrentIndex = 0;
+    }
+    [self recordStage:[NSString stringWithFormat:@"广告滑屏：已启动【%@】自动滑屏托管队列（共 %lu 轮，可随时点击顶部悬浮条停止）", [AntForestManager displayNameForModuleId:mod], (unsigned long)expanded.count]];
+    [self launchNextAdBrowseStepWithToken:myToken];
+}
+
+- (void)stopAdBrowseAutoPilotWithReason:(NSString *)reason {
+    BOOL wasActive = NO;
+    @synchronized (afAdBrowseLock()) {
+        wasActive = self.adBrowseAutoPilotActive;
+        self.adBrowseAutoPilotActive = NO;
+        sAdPilotRunToken++;
+        [sAdPilotQueue removeAllObjects];
+    }
+    if (reason.length && (wasActive || ![reason isEqualToString:@"用户手动停止"])) {
+        [self recordStage:[NSString stringWithFormat:@"广告滑屏：%@", reason]];
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"AFAdAutoPilotStateChanged" object:nil];
+    });
+}
+
+- (void)notifyAdBrowseStepCompletedOnController:(__unused id)controller {
+    if (!self.adBrowseAutoPilotActive) return;
+    NSUInteger myToken = 0;
+    NSString *mod = nil;
+    BOOL hasMore = NO;
+    @synchronized (afAdBrowseLock()) {
+        myToken = sAdPilotRunToken;
+        mod = [sAdPilotModuleId copy];
+        hasMore = (sAdPilotQueue.count > 0);
+    }
+    // 刷新对应模块任务进度/领奖
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if ([mod isEqualToString:@"GOLDENBEAN"]) {
+            sGbNextIndexIsRefreshOnly = YES;
+            sGbPendingIndexAt = [[NSDate date] timeIntervalSince1970];
+            [self sendGoldenBeanRpc:@"com.alipay.goldenbean.index"
+                        requestData:@[@{
+                            @"bizType": @"MASTER",
+                            @"darwinSceneList": @[@"indexLayoutTwo", @"indexPreRequestCacheAB", @"taskFlowHandGuide"],
+                            @"source": @"babafarm",
+                            @"version": @"20261106.01"
+                        }]
+                           cbPrefix:@"rpc_af_gb_index_re"];
+        } else if ([mod isEqualToString:@"FARM"]) {
+            [self queryFarmTaskListWithForce:YES];
+        } else if ([mod isEqualToString:@"MANOR"]) {
+            [self queryManorFarmTasksWithForce:YES];
+        }
+    });
+    if (hasMore) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self launchNextAdBrowseStepWithToken:myToken];
+        });
+    } else {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self stopAdBrowseAutoPilotWithReason:@"本批次广告滑屏浏览已全部完成，请查看任务领奖"];
+        });
+    }
 }
 
 - (void)handleForestRiskSignalWithReason:(NSString *)reason isExplicitRisk:(BOOL)isExplicitRisk isDayLong:(BOOL)isDayLong {

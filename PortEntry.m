@@ -1108,6 +1108,7 @@ static void installEarnEnergyCollector(id controller) {
 @property (nonatomic, strong) UIButton *currentModuleSummaryButton;
 @property (nonatomic, strong) UIButton *rerunCurrentButton;
 @property (nonatomic, strong) UIButton *rerunAllButton;
+@property (nonatomic, strong) UIButton *adBrowsePilotButton;
 @end
 
 @interface AntForestSchedulePanel : UIViewController <UITableViewDataSource, UITableViewDelegate>
@@ -3011,6 +3012,20 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     rerunBtnRow.spacing = 10;
     rerunBtnRow.translatesAutoresizingMaskIntoConstraints = NO;
 
+    UIButton *adPilotBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [adPilotBtn setTitle:@" 自动滑屏刷广告（逛好物/浏览15秒）" forState:UIControlStateNormal];
+    [adPilotBtn setImage:[UIImage systemImageNamed:@"hand.draw.fill" withConfiguration:rerunIconCfg] forState:UIControlStateNormal];
+    adPilotBtn.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    adPilotBtn.tintColor = [UIColor colorWithRed:0.65 green:0.32 blue:0.04 alpha:1.0];
+    [adPilotBtn setTitleColor:[UIColor colorWithRed:0.65 green:0.32 blue:0.04 alpha:1.0] forState:UIControlStateNormal];
+    adPilotBtn.backgroundColor = [UIColor colorWithRed:1.0 green:0.95 blue:0.86 alpha:1.0];
+    adPilotBtn.layer.cornerRadius = 10;
+    adPilotBtn.layer.borderWidth = 1;
+    adPilotBtn.layer.borderColor = [UIColor colorWithRed:0.96 green:0.78 blue:0.48 alpha:1.0].CGColor;
+    [adPilotBtn addTarget:self action:@selector(toggleAdBrowseAutoPilot:) forControlEvents:UIControlEventTouchUpInside];
+    adPilotBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    self.adBrowsePilotButton = adPilotBtn;
+
     [self.view addSubview:grabber];
     UIButton *versionButton = [UIButton buttonWithType:UIButtonTypeSystem];
 #if ENABLE_RAIN_CANVAS_PROBE
@@ -3037,6 +3052,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     [self.view addSubview:versionButton];
     [rerunCard addSubview:summaryBtn];
     [rerunCard addSubview:rerunBtnRow];
+    [rerunCard addSubview:adPilotBtn];
     [card addSubview:autoRow];
     [card addSubview:selfRow];
     [card addSubview:rainRow];
@@ -3105,7 +3121,11 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [rerunBtnRow.leadingAnchor constraintEqualToAnchor:rerunCard.leadingAnchor constant:12],
         [rerunBtnRow.trailingAnchor constraintEqualToAnchor:rerunCard.trailingAnchor constant:-12],
         [rerunBtnRow.heightAnchor constraintEqualToConstant:36],
-        [rerunBtnRow.bottomAnchor constraintEqualToAnchor:rerunCard.bottomAnchor constant:-9],
+        [adPilotBtn.topAnchor constraintEqualToAnchor:rerunBtnRow.bottomAnchor constant:7],
+        [adPilotBtn.leadingAnchor constraintEqualToAnchor:rerunCard.leadingAnchor constant:12],
+        [adPilotBtn.trailingAnchor constraintEqualToAnchor:rerunCard.trailingAnchor constant:-12],
+        [adPilotBtn.heightAnchor constraintEqualToConstant:34],
+        [adPilotBtn.bottomAnchor constraintEqualToAnchor:rerunCard.bottomAnchor constant:-9],
         [self.tableView.topAnchor constraintEqualToAnchor:rerunCard.bottomAnchor constant:8],
         [self.tableView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
         [self.tableView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
@@ -3115,6 +3135,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [versionButton.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-2],
     ]];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(onLogUpdated) name:@"LogUpdated" object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(updateCurrentModuleBanner) name:@"AFAdAutoPilotStateChanged" object:nil];
     [self refresh];
 }
 
@@ -3202,6 +3223,50 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         ? [NSString stringWithFormat:@"当前页：%@ · 共 %ld 项（待办 %ld / 完成 %ld / 跳过 %ld）  查看 ›", modName, (long)total, (long)pending, (long)done, (long)skipped]
         : [NSString stringWithFormat:@"当前页：%@ · 暂未捕获任务明细  查看 ›", modName];
     [self.currentModuleSummaryButton setTitle:text forState:UIControlStateNormal];
+    if (self.adBrowsePilotButton) {
+        if (manager.adBrowseAutoPilotActive) {
+            NSString *stopTxt = [NSString stringWithFormat:@" 停止自动滑屏刷广告（%ld/%ld）", (long)manager.adBrowseAutoPilotCurrentIndex, (long)manager.adBrowseAutoPilotTotalCount];
+            [self.adBrowsePilotButton setTitle:stopTxt forState:UIControlStateNormal];
+            self.adBrowsePilotButton.tintColor = UIColor.whiteColor;
+            [self.adBrowsePilotButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+            self.adBrowsePilotButton.backgroundColor = [UIColor colorWithRed:0.86 green:0.30 blue:0.18 alpha:1.0];
+            self.adBrowsePilotButton.layer.borderColor = [UIColor colorWithRed:0.86 green:0.30 blue:0.18 alpha:1.0].CGColor;
+        } else {
+            NSArray *adTasks = [manager pendingAdBrowseTasksForModule:modId];
+            NSString *pilotTxt = adTasks.count > 0
+                ? [NSString stringWithFormat:@" 自动滑屏刷广告（本页 %lu 项）", (unsigned long)adTasks.count]
+                : @" 自动滑屏刷广告（逛好物/浏览15秒）";
+            [self.adBrowsePilotButton setTitle:pilotTxt forState:UIControlStateNormal];
+            UIColor *fg = [UIColor colorWithRed:0.65 green:0.32 blue:0.04 alpha:1.0];
+            self.adBrowsePilotButton.tintColor = fg;
+            [self.adBrowsePilotButton setTitleColor:fg forState:UIControlStateNormal];
+            self.adBrowsePilotButton.backgroundColor = [UIColor colorWithRed:1.0 green:0.95 blue:0.86 alpha:1.0];
+            self.adBrowsePilotButton.layer.borderColor = [UIColor colorWithRed:0.96 green:0.78 blue:0.48 alpha:1.0].CGColor;
+        }
+    }
+}
+
+- (void)toggleAdBrowseAutoPilot:(UIButton *)sender {
+    AntForestManager *manager = [AntForestManager sharedInstance];
+    if (manager.adBrowseAutoPilotActive) {
+        [manager stopAdBrowseAutoPilotWithReason:@"用户手动停止"];
+        [self updateCurrentModuleBanner];
+        return;
+    }
+    NSString *modId = self.currentModuleId.length ? self.currentModuleId : (manager.lastActiveModuleId.length ? manager.lastActiveModuleId : @"UNKNOWN");
+    NSArray *pendingAds = [manager pendingAdBrowseTasksForModule:modId];
+    if (!pendingAds.count) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"暂未捕获广告任务链接" message:@"当前模块尚未捕获到待滑屏的浏览15秒广告任务链接。已为您触发任务列表刷新，请等待 3 秒后再点此按钮；您现在手动点开任意浏览15秒广告页，插件也会自动滑屏计时。" preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"好的" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        if (![modId isEqualToString:@"UNKNOWN"]) {
+            [manager rerunTasksForModule:modId activeBridge:self.currentPageBridge activeUrl:self.currentPageUrl];
+        }
+        return;
+    }
+    [self dismissViewControllerAnimated:YES completion:^{
+        [manager startAdBrowseAutoPilotForModule:modId];
+    }];
 }
 
 - (void)showCurrentModuleTasks:(UIButton *)sender {
@@ -3883,6 +3948,240 @@ static void portViewDidLoad(id self, SEL _cmd) {
     }
 }
 
+static NSInteger const AFAdScrollHudTag = 941299;
+static const void *AFAdAutoScrollerKey = &AFAdAutoScrollerKey;
+
+static UIWindow *afActiveKeyWindow(void) {
+    UIWindow *w = [UIApplication sharedApplication].keyWindow;
+    if (!w && [UIApplication sharedApplication].windows.count > 0) {
+        for (UIWindow *cand in [UIApplication sharedApplication].windows) {
+            if (!cand.hidden && cand.windowLevel == UIWindowLevelNormal) { w = cand; break; }
+        }
+    }
+    return w;
+}
+
+static void hideAdScrollHud(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIWindow *w = afActiveKeyWindow();
+        UIView *hud = w ? [w viewWithTag:AFAdScrollHudTag] : nil;
+        if (hud) [hud removeFromSuperview];
+    });
+}
+
+static void showOrUpdateAdScrollHud(NSString *text) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIWindow *w = afActiveKeyWindow();
+        if (!w) return;
+        UIButton *hud = (UIButton *)[w viewWithTag:AFAdScrollHudTag];
+        if (!hud) {
+            hud = [UIButton buttonWithType:UIButtonTypeSystem];
+            hud.tag = AFAdScrollHudTag;
+            hud.backgroundColor = [UIColor colorWithRed:0.09 green:0.25 blue:0.16 alpha:0.92];
+            hud.tintColor = UIColor.whiteColor;
+            [hud setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+            hud.titleLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];
+            hud.titleLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+            hud.layer.cornerRadius = 17;
+            hud.layer.shadowColor = UIColor.blackColor.CGColor;
+            hud.layer.shadowOpacity = 0.22;
+            hud.layer.shadowRadius = 6;
+            hud.contentEdgeInsets = UIEdgeInsetsMake(0, 14, 0, 14);
+            [hud addAction:[UIAction actionWithHandler:^(__kindof UIAction * _Nonnull action) {
+                [[AntForestManager sharedInstance] stopAdBrowseAutoPilotWithReason:@"用户手动停止"];
+                hideAdScrollHud();
+            }] forControlEvents:UIControlEventTouchUpInside];
+            [w addSubview:hud];
+        }
+        CGFloat topY = MAX(w.safeAreaInsets.top + 8, 52.0);
+        CGFloat hudW = MIN(w.bounds.size.width - 40.0, 320.0);
+        hud.frame = CGRectMake((w.bounds.size.width - hudW) * 0.5, topY, hudW, 34.0);
+        [hud setTitle:text forState:UIControlStateNormal];
+        [w bringSubviewToFront:hud];
+    });
+}
+
+static BOOL isAdBrowseCountdownPage(NSURL *url, id controller) {
+    AntForestManager *manager = [AntForestManager sharedInstance];
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    if (url) {
+        NSString *lower = [url.absoluteString lowercaseString] ?: @"";
+        if ([lower containsString:@"cashier"] || [lower containsString:@"transfer"] ||
+            [lower containsString:@"paycenter"] || [lower containsString:@"bill"] ||
+            [lower containsString:@"chat"] || [lower containsString:@"friends"]) {
+            return NO;
+        }
+        if (isEnergyRain(url, controller) || isForestHomeURL(url) || isFarmURL(url) ||
+            isGoldenBeanURL(url) || [AntForestManager isManorURL:url] ||
+            isOceanURL(url) || isAIFishURL(url) || isDodoURL(url) ||
+            isLotteryURL(url) || isPatrolURL(url, controller) || isPkOrChallengeURL(url)) {
+            return NO;
+        }
+        if ([lower containsString:@"2060090000304921"] ||
+            [lower containsString:@"2060090000376314"] ||
+            [lower containsString:@"xlight"] ||
+            [lower containsString:@"denghuo"] ||
+            [lower containsString:@"adbasiclib"] ||
+            [lower containsString:@"adtask"] ||
+            [lower containsString:@"ieptasktype="] ||
+            [lower containsString:@"ieptaskscenecode="] ||
+            [lower containsString:@"taskscenecode="] ||
+            [lower containsString:@"browseduration="] ||
+            [lower containsString:@"feedstask"]) {
+            return YES;
+        }
+    }
+    if (manager.adBrowseAutoPilotActive && (now - manager.adBrowseAutoPilotLastLaunchAt < 35.0)) {
+        if (url && (isForestHomeURL(url) || isFarmURL(url) || isGoldenBeanURL(url) || [AntForestManager isManorURL:url])) {
+            return NO;
+        }
+        return YES;
+    }
+    return NO;
+}
+
+static UIScrollView *findPrimaryScrollViewInView(UIView *root) {
+    if (!root) return nil;
+    __block UIScrollView *best = nil;
+    __block CGFloat bestScore = 0;
+    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:root];
+    NSInteger guard = 0;
+    while (queue.count && guard++ < 220) {
+        UIView *v = queue.firstObject;
+        [queue removeObjectAtIndex:0];
+        if (!v || v.hidden || v.alpha < 0.05) continue;
+        if ([v isKindOfClass:[UIScrollView class]]) {
+            UIScrollView *sv = (UIScrollView *)v;
+            if (sv.bounds.size.height >= 240.0 && sv.contentSize.height > sv.bounds.size.height + 24.0) {
+                CGFloat score = sv.bounds.size.width * sv.bounds.size.height;
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = sv;
+                }
+            }
+        }
+        if (v.subviews.count) [queue addObjectsFromArray:v.subviews];
+    }
+    return best;
+}
+
+static void installAdBrowseAutoScroller(UIViewController *controller) {
+    if (!controller || !controller.view || !controller.view.window) return;
+    if ([controller isKindOfClass:[AntForestLogPanel class]]) return;
+    if (objc_getAssociatedObject(controller, AFAdAutoScrollerKey)) return;
+    AntForestManager *manager = [AntForestManager sharedInstance];
+    BOOL isPilot = manager.adBrowseAutoPilotActive && ([[NSDate date] timeIntervalSince1970] - manager.adBrowseAutoPilotLastLaunchAt < 35.0);
+    NSInteger targetSec = isPilot ? MAX((NSInteger)15, manager.adBrowseAutoPilotSeconds ?: 19) : 25;
+    NSTimeInterval startAt = [[NSDate date] timeIntervalSince1970];
+    __weak UIViewController *weakVC = controller;
+    __block NSInteger direction = 1;
+    __block BOOL finished = NO;
+    __block BOOL detectDone = NO;
+    
+    NSTimer *timer = [NSTimer scheduledTimerWithTimeInterval:1.15 repeats:YES block:^(NSTimer * _Nonnull t) {
+        if (finished) { [t invalidate]; return; }
+        UIViewController *vc = weakVC;
+        AntForestManager *mgr = [AntForestManager sharedInstance];
+        if (!vc || !vc.view || !vc.view.window || (isPilot && !mgr.adBrowseAutoPilotActive)) {
+            finished = YES;
+            objc_setAssociatedObject(vc, AFAdAutoScrollerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [t invalidate];
+            hideAdScrollHud();
+            return;
+        }
+        NSTimeInterval elapsed = [[NSDate date] timeIntervalSince1970] - startAt;
+        NSInteger remain = MAX((NSInteger)0, (NSInteger)ceil(targetSec - elapsed));
+        if (isPilot) {
+            showOrUpdateAdScrollHud([NSString stringWithFormat:@"自动滑屏 %ld/%ld · 剩 %lds（点此停止）", (long)mgr.adBrowseAutoPilotCurrentIndex, (long)mgr.adBrowseAutoPilotTotalCount, (long)remain]);
+        } else {
+            showOrUpdateAdScrollHud([NSString stringWithFormat:@"自动滑屏计时中 · 剩 %lds（点此停止）", (long)remain]);
+        }
+        
+        // 1. 原生 UIScrollView 平滑滑动（兼容小程序/原生 feeds 容器）
+        UIScrollView *sv = findPrimaryScrollViewInView(vc.view);
+        if (sv && !sv.isTracking && !sv.isDragging) {
+            CGFloat maxOffset = MAX(0.0, sv.contentSize.height - sv.bounds.size.height + sv.adjustedContentInset.bottom);
+            CGFloat curY = sv.contentOffset.y;
+            CGFloat step = (direction > 0) ? 240.0 : -260.0;
+            CGFloat nextY = curY + step;
+            if (nextY >= maxOffset) { nextY = maxOffset; direction = -1; }
+            else if (nextY <= 0) { nextY = 0; direction = 1; }
+            @try {
+                if ([sv.delegate respondsToSelector:@selector(scrollViewWillBeginDragging:)]) {
+                    [sv.delegate scrollViewWillBeginDragging:sv];
+                }
+                [sv setContentOffset:CGPointMake(sv.contentOffset.x, nextY) animated:YES];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(350 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                    @try {
+                        if ([sv.delegate respondsToSelector:@selector(scrollViewDidEndDragging:willDecelerate:)]) {
+                            [sv.delegate scrollViewDidEndDragging:sv willDecelerate:YES];
+                        }
+                    } @catch (__unused NSException *e) {}
+                });
+            } @catch (__unused NSException *e) {}
+        }
+        
+        // 2. WKWebView JS 无点击滑动 + 完结提示检测（仅 >= 15s 才采信完结）
+        id webView = findWebViewInController(vc);
+        SEL evalSel = @selector(evaluateJavaScript:completionHandler:);
+        if (webView && [webView respondsToSelector:evalSel]) {
+            NSString *js = [NSString stringWithFormat:@"(()=>{"
+                "try{"
+                "const d=%ld;"
+                "const step=d>0?240:-260;"
+                "const y=window.scrollY||document.documentElement.scrollTop||0;"
+                "const h=(document.documentElement.scrollHeight||0)-window.innerHeight;"
+                "const target=Math.max(0,Math.min(h>0?h:0,y+step));"
+                "window.scrollBy(0,step);"
+                "window.dispatchEvent(new Event('scroll',{bubbles:true}));"
+                "const cx=Math.round(window.innerWidth*0.5),cy=Math.round(window.innerHeight*0.55);"
+                "const el=document.elementFromPoint(cx,cy)||document.body;"
+                "const t1=new Touch({identifier:1,target:el,clientX:cx,clientY:cy,pageX:cx,pageY:cy});"
+                "const t2=new Touch({identifier:1,target:el,clientX:cx,clientY:cy-(d>0?90:-90),pageX:cx,pageY:cy-(d>0?90:-90)});"
+                "el.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,cancelable:true,touches:[t1],targetTouches:[t1],changedTouches:[t1]}));"
+                "el.dispatchEvent(new TouchEvent('touchmove',{bubbles:true,cancelable:true,touches:[t2],targetTouches:[t2],changedTouches:[t2]}));"
+                "el.dispatchEvent(new TouchEvent('touchend',{bubbles:true,cancelable:true,touches:[],targetTouches:[],changedTouches:[t2]}));"
+                "const txt=(document.body&&document.body.innerText||'');"
+                "const done=(txt.indexOf('未完成')<0)&&(txt.indexOf('任务已完成')>=0||txt.indexOf('浏览已完成')>=0||txt.indexOf('奖励已到账')>=0||txt.indexOf('明日再来')>=0);"
+                "return (target>=h-4&&h>50)?'EDGE_BOTTOM:'+(done?'1':'0'):'OK:'+(done?'1':'0');"
+                "}catch(e){return 'ERR';}})()", (long)direction];
+            ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, js, ^(id res, NSError *err) {
+                if ([res isKindOfClass:NSString.class]) {
+                    NSString *s = (NSString *)res;
+                    if ([s hasPrefix:@"EDGE_BOTTOM:"]) direction = -1;
+                    if (elapsed >= 15.0 && [s hasSuffix:@":1"]) detectDone = YES;
+                }
+            });
+        }
+        
+        if (elapsed >= targetSec || (elapsed >= 15.0 && detectDone)) {
+            finished = YES;
+            objc_setAssociatedObject(vc, AFAdAutoScrollerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [t invalidate];
+            if (isPilot) {
+                showOrUpdateAdScrollHud(@"本轮滑屏完成 · 正在返回下一项...");
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(400 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                    if (vc.navigationController && vc.navigationController.viewControllers.count > 1) {
+                        [vc.navigationController popViewControllerAnimated:YES];
+                    } else if (vc.presentingViewController) {
+                        [vc dismissViewControllerAnimated:YES completion:nil];
+                    } else if (webView && [webView respondsToSelector:evalSel]) {
+                        ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, @"try{if(window.AlipayJSBridge){AlipayJSBridge.call('popWindow');}}catch(e){}", nil);
+                    }
+                    hideAdScrollHud();
+                    [mgr notifyAdBrowseStepCompletedOnController:vc];
+                });
+            } else {
+                showOrUpdateAdScrollHud(@"自动滑屏已完成 · 可返回领奖");
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    hideAdScrollHud();
+                });
+            }
+        }
+    }];
+    objc_setAssociatedObject(controller, AFAdAutoScrollerKey, timer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
     originalViewDidAppear(self, _cmd, animated);
     [[AFStepSimulator shared] installAvailableHooks];
@@ -4006,6 +4305,12 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
     if (activeModId.length && ![activeModId isEqualToString:@"UNKNOWN"]) {
         manager.lastActiveModuleId = activeModId;
         manager.lastActivePageUrl = url.absoluteString;
+    } else if (isAdBrowseCountdownPage(url, self)) {
+        __weak UIViewController *weakAdVC = (UIViewController *)self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1200 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            UIViewController *adVC = weakAdVC;
+            if (adVC) installAdBrowseAutoScroller(adVC);
+        });
     }
 
     BOOL earnEnergy = isEarnEnergyURL(url);
@@ -4169,7 +4474,7 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
         if (manager.enableAutoGoldenBean) {
             static NSTimeInterval sLastGbEntryLogAt = 0;
             NSTimeInterval nowGbEntry = [[NSDate date] timeIntervalSince1970];
-            if (nowGbEntry - sLastGbEntryLogAt >= 15.0) {
+            if (nowGbEntry - sLastGbEntryLogAt >= 45.0) {
                 sLastGbEntryLogAt = nowGbEntry;
                 [manager recordStage:@"金豆夺宝：进入金豆夺宝，已就绪 Bridge，开始自动攒豆与挖矿..."];
             }
@@ -4916,6 +5221,21 @@ static id portTransformResponseData(id self, SEL _cmd, id value) {
         return safeResp;
     }
     
+    if (manager.enableTaskDiagProbe && dict) {
+        NSString *sniffOp = [NSString stringWithFormat:@"%@", dict[@"operationType"] ?: (resData[@"operationType"] ?: (gLastRpcOperationType ?: @""))];
+        NSString *lowerOp = sniffOp.lowercaseString;
+        if (isAdBrowseCountdownPage(ctrlUrl, controller) ||
+            [lowerOp containsString:@"xlight"] ||
+            [lowerOp containsString:@"adtask"] ||
+            [lowerOp containsString:@"adbasiclib"] ||
+            [lowerOp containsString:@"denghuo"]) {
+            NSString *sniffCode = [NSString stringWithFormat:@"%@", resData[@"code"] ?: (resData[@"resultCode"] ?: (dict[@"code"] ?: (dict[@"resultCode"] ?: @"-")))];
+            NSString *sniffDesc = [NSString stringWithFormat:@"%@", resData[@"desc"] ?: (resData[@"resultDesc"] ?: (resData[@"memo"] ?: (dict[@"resultDesc"] ?: @"-")))];
+            NSString *sniffOk = [NSString stringWithFormat:@"%@", resData[@"success"] ?: (dict[@"success"] ?: @"-")];
+            [manager recordTaskRpcDiag:@"XLIGHT_SNIFF" callbackId:(dict[@"responseId"] ?: @"-") opType:sniffOp reqType:@"-" taskKey:sniffOk code:sniffCode desc:sniffDesc extra:(ctrlUrl.absoluteString ?: @"-")];
+        }
+    }
+
     if (originalTransformResponseData) {
         return originalTransformResponseData(self, _cmd, value);
     }
@@ -4971,6 +5291,14 @@ static void portDTViewDidAppear(UIViewController *self, SEL _cmd, BOOL animated)
     NSString *clsName = NSStringFromClass(self.class);
     if ([clsName containsString:@"Launcher"] || [clsName isEqualToString:@"DTViewController"]) {
         addLogButton(self, NO);
+    }
+    NSURL *dtUrl = urlFromController(self);
+    if (isAdBrowseCountdownPage(dtUrl, self)) {
+        __weak UIViewController *weakAdVC = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1200 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            UIViewController *adVC = weakAdVC;
+            if (adVC) installAdBrowseAutoScroller(adVC);
+        });
     }
 }
 

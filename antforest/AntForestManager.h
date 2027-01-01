@@ -215,6 +215,20 @@ NS_ASSUME_NONNULL_BEGIN
 -(void)rerunTasksForModule:(nullable NSString *)moduleId activeBridge:(nullable id)bridge activeUrl:(nullable NSString *)urlStr;
 -(void)rerunAllEnabledModules;
 
+// 浏览广告自动滑屏托管（解决逛好物/精选商品/XLIGHT需滑动才计时的问题）
+@property (atomic, assign) BOOL adBrowseAutoPilotActive;
+@property (atomic, assign) NSTimeInterval adBrowseAutoPilotLastLaunchAt;
+@property (nonatomic, copy, nullable) NSString *adBrowseAutoPilotTitle;
+@property (nonatomic, assign) NSInteger adBrowseAutoPilotCurrentIndex;
+@property (nonatomic, assign) NSInteger adBrowseAutoPilotTotalCount;
+@property (nonatomic, assign) NSInteger adBrowseAutoPilotSeconds;
+-(void)recordAdBrowseTaskForModule:(NSString *)moduleId taskKey:(NSString *)taskKey title:(NSString *)title jumpUrl:(NSString *)jumpUrl browseSeconds:(NSInteger)seconds remainRounds:(NSInteger)remainRounds;
+-(void)clearAdBrowseTasksForModule:(NSString *)moduleId;
+-(NSArray<NSDictionary *> *)pendingAdBrowseTasksForModule:(nullable NSString *)moduleId;
+-(void)startAdBrowseAutoPilotForModule:(nullable NSString *)moduleId;
+-(void)stopAdBrowseAutoPilotWithReason:(nullable NSString *)reason;
+-(void)notifyAdBrowseStepCompletedOnController:(nullable id)controller;
+
 // 任务中心：自动签到与领奖励
 -(void)queryVitalityTaskList;
 -(void)queryVitalityTaskListWithForce:(BOOL)force;
