@@ -7,6 +7,13 @@
 #import "antforest/AntForestManager.h"
 #import "antforest/StepSimulator.h"
 
+#ifndef AF_BUILD_TAG
+#define AF_BUILD_TAG "v3.3.3"
+#endif
+static NSString *afBuildTagString(void) {
+    return [NSString stringWithUTF8String:AF_BUILD_TAG];
+}
+
 static void (*originalViewDidLoad)(id, SEL);
 static void (*originalViewDidAppear)(id, SEL, BOOL);
 static id (*originalTransformResponseData)(id, SEL, id);
@@ -2255,7 +2262,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     badgeIcon.translatesAutoresizingMaskIntoConstraints = NO;
 
     UILabel *verTitle = [[UILabel alloc] init];
-    verTitle.text = @"AntForestPort v3.3.3";
+    verTitle.text = [NSString stringWithFormat:@"AntForestPort %@", afBuildTagString()];
     verTitle.font = [UIFont systemFontOfSize:18 weight:UIFontWeightBold];
     verTitle.textColor = [UIColor colorWithRed:0.07 green:0.31 blue:0.18 alpha:1.0];
     verTitle.translatesAutoresizingMaskIntoConstraints = NO;
@@ -2953,11 +2960,11 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     [self.view addSubview:grabber];
     UIButton *versionButton = [UIButton buttonWithType:UIButtonTypeSystem];
 #if ENABLE_RAIN_CANVAS_PROBE
-    [versionButton setTitle:@"当前版本：v3.3.3 能量雨画布探针版 · 更新日志 ›" forState:UIControlStateNormal];
+    [versionButton setTitle:[NSString stringWithFormat:@"当前版本：%@ 能量雨画布探针版 · 更新日志 ›", afBuildTagString()] forState:UIControlStateNormal];
 #elif ENABLE_PROBE_LOGS
-    [versionButton setTitle:@"当前版本：v3.3.3 能量雨探针版 · 更新日志 ›" forState:UIControlStateNormal];
+    [versionButton setTitle:[NSString stringWithFormat:@"当前版本：%@ 能量雨探针版 · 更新日志 ›", afBuildTagString()] forState:UIControlStateNormal];
 #else
-    [versionButton setTitle:@"当前版本：v3.3.3 正式版 · 更新日志 ›" forState:UIControlStateNormal];
+    [versionButton setTitle:[NSString stringWithFormat:@"当前版本：%@ 正式版 · 更新日志 ›", afBuildTagString()] forState:UIControlStateNormal];
 #endif
     versionButton.titleLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
     [versionButton setTitleColor:[UIColor systemGray2Color] forState:UIControlStateNormal];
@@ -3236,8 +3243,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     NSArray *records = [logs filteredArrayUsingPredicate:predicate];
     NSArray *taskDiags = manager.taskDiagRecords;
     NSString *rewardDesc = manager.enableAutoRewardTasks ? [NSString stringWithFormat:@"开（每日 %@）", manager.rewardTaskStartTime ?: @"07:00"] : @"关";
-    NSString *header = [NSString stringWithFormat:@"AntForestPort-Ocean 收取日志（v3.3.3）\n导出时间：%@\n配置：收取好友能量=%@，收取自己=%@，收取节奏=%@，自动能量雨=%@，赚能量（打地鼠玩法）=%@，神奇海洋清理=%@，神奇海洋任务=%@，领奖励与森林寻宝=%@，AI摸鱼=%@，神奇物种任务=%@，芭芭农场做任务集肥料=%@，金豆夺宝=%@，蚂蚁庄园=%@，庄园雇佣小鸡=%@，新版保护地（大富翁）=%@，光盘与绿色打卡=%@，任务诊断探针=%@，自动复活好友过期能量=%@，后台循环=%@，循环间隔=%ld 秒，定时收取=%@，打开蚂蚁森林自动浇水=%@，定时自动浇水=%@（%ld g，%lu 位好友），步数模拟=%@\n统计：今日=%ld g，累计=%ld g，常规日志=%lu，任务诊断=%lu\n\n",
-                      getCurrentDateTimeString(), manager.enableAutoCollect ? @"开" : @"关", manager.enableSelfCollect ? @"开" : @"关", (manager.collectSpeedMode == 2 ? @"极速" : (manager.collectSpeedMode == 1 ? @"均衡" : @"安全")), manager.enableAutoRain ? @"开" : @"关", manager.enableAutoEarn ? @"开" : @"关", manager.enableCleanOcean ? @"开" : @"关", manager.enableAutoOceanTasks ? @"开" : @"关", rewardDesc, manager.enableAutoAIFish ? @"开" : @"关", manager.enableAutoDodoTasks ? @"开" : @"关", manager.enableAutoFarmTasks ? @"开" : @"关", manager.enableAutoGoldenBean ? @"开" : @"关", manager.enableAutoManor ? @"开" : @"关", manager.enableManorHire ? @"开" : @"关", manager.enableAutoPatrolNew ? @"开" : @"关", manager.enableAutoEcoLife ? @"开" : @"关", manager.enableTaskDiagProbe ? @"开" : @"关", manager.enableAutoRevive ? @"开" : @"关", manager.enableBackgroundLoop ? @"开" : @"关", (long)manager.collectInterval, manager.enableScheduledCollect ? @"开" : @"关", manager.enableWaterOnLaunch ? @"开" : @"关", manager.enableAutoWater ? @"开" : @"关", (long)manager.waterGrams, (unsigned long)manager.waterFriendIds.count, AFStepSimulator.shared.enabled ? @"开" : @"关", (long)manager.todayCollectedEnergy, (long)manager.totalCollectedEnergy, (unsigned long)records.count, (unsigned long)taskDiags.count];
+    NSString *header = [NSString stringWithFormat:@"AntForestPort-Ocean 收取日志（%@）\n导出时间：%@\n配置：收取好友能量=%@，收取自己=%@，收取节奏=%@，自动能量雨=%@，赚能量（打地鼠玩法）=%@，神奇海洋清理=%@，神奇海洋任务=%@，领奖励与森林寻宝=%@，AI摸鱼=%@，神奇物种任务=%@，芭芭农场做任务集肥料=%@，金豆夺宝=%@，蚂蚁庄园=%@，庄园雇佣小鸡=%@，新版保护地（大富翁）=%@，光盘与绿色打卡=%@，任务诊断探针=%@，自动复活好友过期能量=%@，后台循环=%@，循环间隔=%ld 秒，定时收取=%@，打开蚂蚁森林自动浇水=%@，定时自动浇水=%@（%ld g，%lu 位好友），步数模拟=%@\n统计：今日=%ld g，累计=%ld g，常规日志=%lu，任务诊断=%lu\n\n",
+                      afBuildTagString(), getCurrentDateTimeString(), manager.enableAutoCollect ? @"开" : @"关", manager.enableSelfCollect ? @"开" : @"关", (manager.collectSpeedMode == 2 ? @"极速" : (manager.collectSpeedMode == 1 ? @"均衡" : @"安全")), manager.enableAutoRain ? @"开" : @"关", manager.enableAutoEarn ? @"开" : @"关", manager.enableCleanOcean ? @"开" : @"关", manager.enableAutoOceanTasks ? @"开" : @"关", rewardDesc, manager.enableAutoAIFish ? @"开" : @"关", manager.enableAutoDodoTasks ? @"开" : @"关", manager.enableAutoFarmTasks ? @"开" : @"关", manager.enableAutoGoldenBean ? @"开" : @"关", manager.enableAutoManor ? @"开" : @"关", manager.enableManorHire ? @"开" : @"关", manager.enableAutoPatrolNew ? @"开" : @"关", manager.enableAutoEcoLife ? @"开" : @"关", manager.enableTaskDiagProbe ? @"开" : @"关", manager.enableAutoRevive ? @"开" : @"关", manager.enableBackgroundLoop ? @"开" : @"关", (long)manager.collectInterval, manager.enableScheduledCollect ? @"开" : @"关", manager.enableWaterOnLaunch ? @"开" : @"关", manager.enableAutoWater ? @"开" : @"关", (long)manager.waterGrams, (unsigned long)manager.waterFriendIds.count, AFStepSimulator.shared.enabled ? @"开" : @"关", (long)manager.todayCollectedEnergy, (long)manager.totalCollectedEnergy, (unsigned long)records.count, (unsigned long)taskDiags.count];
     NSMutableString *fullOutput = [NSMutableString stringWithString:header];
     if (records.count) {
         [fullOutput appendString:[records componentsJoinedByString:@"\n\n"]];
@@ -3267,7 +3274,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         NSString *fullOutput = [self buildFullDiagnosticReportText];
         NSString *ts = [[getCurrentDateTimeString() stringByReplacingOccurrencesOfString:@"-" withString:@""] stringByReplacingOccurrencesOfString:@":" withString:@""];
         ts = [ts stringByReplacingOccurrencesOfString:@" " withString:@"_"];
-        NSString *fileName = [NSString stringWithFormat:@"AntForestDiag_%@.log", ts.length ? ts : @"latest"];
+        NSString *fileName = [NSString stringWithFormat:@"AntForestDiag_%@_%@.log", afBuildTagString(), ts.length ? ts : @"latest"];
         NSString *filePath = [NSTemporaryDirectory() stringByAppendingPathComponent:fileName];
         NSError *writeErr = nil;
         BOOL ok = [fullOutput writeToFile:filePath atomically:YES encoding:NSUTF8StringEncoding error:&writeErr];

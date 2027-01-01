@@ -48,7 +48,7 @@ grep -Fq 'AntForestTaskDiag.log' "$source_file"
 grep -Fq 'UIActivityViewController' "$entry_file"
 grep -Fq 'toggleTaskDiagProbe:' "$entry_file"
 
-echo "[7/7] Checking round-2 diag probe fixes (shortWin, applyTask, manor, farm)..."
+echo "[7/8] Checking round-2 diag probe fixes (shortWin, applyTask, manor, farm)..."
 grep -Fq 'if (isFarmScene || isDodoScene)' "$source_file"
 grep -Fq '[opType containsString:@"finishTaskopengreen"]' "$source_file"
 grep -Fq 'isSafeManorViewBrowse' "$source_file"
@@ -56,4 +56,22 @@ grep -Fq 'COUNT_DOWN' "$source_file"
 grep -Fq 'tpJumpDelayIndex' "$source_file"
 grep -Fq 'afeifengshouji' "$source_file"
 
-echo "PASS: All RPC 400000040 / H5 fallback / diag probe checks passed!"
+echo "[8/8] Checking ad-task unlocks and AF_BUILD_TAG versioning..."
+if sed -n '/^static BOOL afGbIsHardBlockedTask(/,/^}/p' "$source_file" | grep -Fq 'XLIGHT_MIXED_'; then
+    echo "ERROR: XLIGHT_MIXED_ is still hard-blocked in afGbIsHardBlockedTask"
+    exit 1
+fi
+grep -Fq 'rpc_af_farm_adfin_' "$source_file"
+grep -Fq 'rpc_manor_adfin_' "$source_file"
+grep -Fq 'GB_FINISH_OK' "$source_file"
+grep -Fq 'isBrowseCouponWaimai' "$source_file"
+grep -Fq 'vitality_failed_reset_v333_b4_adfix' "$source_file"
+grep -Fq 'BATCH_CAP_NEXT_ROUND' "$source_file"
+grep -Fq 'LOCAL_FILTER_DRAW' "$source_file"
+grep -Fq 'AF_BUILD_TAG' "$entry_file"
+grep -Fq 'afBuildTagString' "$entry_file"
+makefile="$(dirname "$0")/../Makefile"
+grep -Fq 'BUILD_TAG ?=' "$makefile"
+grep -Fq 'CFLAGS_EXTRA' "$makefile"
+
+echo "PASS: All RPC 400000040 / H5 fallback / diag probe / ad-task / build-tag checks passed!"

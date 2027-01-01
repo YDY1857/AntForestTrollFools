@@ -25,20 +25,34 @@ jobs:
       - name: Run path verification tests
         run: make test
 
+      - name: Compute build version tag
+        id: buildver
+        run: |
+          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          BUILD_TAG="v3.3.3-b${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
+          echo "tag=${BUILD_TAG}" >> "$GITHUB_OUTPUT"
+          echo "BUILD_TAG=${BUILD_TAG}"
+
       - name: Build universal iOS 15+ (arm64 + arm64e) dylib only
         run: |
-          rm -f build/AntForestPort-v3.3.3.dylib build/AntForestPort-arm64-ios15.dylib build/AntForestPort-arm64e-ios15.dylib
-          DEVELOPER_DIR="$(xcode-select -p)" make build/AntForestPort-v3.3.3.dylib
+          BUILD_TAG="${{ steps.buildver.outputs.tag }}"
+          rm -f build/AntForestPort-v3.3.3.dylib build/AntForestPort-v3.3.3-b*.dylib build/AntForestPort-arm64-ios15.dylib build/AntForestPort-arm64e-ios15.dylib
+          DEVELOPER_DIR="$(xcode-select -p)" make BUILD_TAG="${BUILD_TAG}" build/AntForestPort-v3.3.3.dylib
+          cp build/AntForestPort-v3.3.3.dylib "build/AntForestPort-${BUILD_TAG}.dylib"
 
-      - name: Verify dylib architecture
+      - name: Verify dylib architecture and embedded build tag
         run: |
-          ls -lh build/AntForestPort-v3.3.3.dylib
-          file build/AntForestPort-v3.3.3.dylib
-          lipo -info build/AntForestPort-v3.3.3.dylib
+          BUILD_TAG="${{ steps.buildver.outputs.tag }}"
+          TARGET_DYLIB="build/AntForestPort-${BUILD_TAG}.dylib"
+          ls -lh "$TARGET_DYLIB"
+          file "$TARGET_DYLIB"
+          lipo -info "$TARGET_DYLIB"
+          shasum -a 256 "$TARGET_DYLIB"
+          strings "$TARGET_DYLIB" | grep -F "$BUILD_TAG" | head -n 5
 
       - name: Upload built iOS 15+ dylib artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AntForestPort-v3.3.3-dylib
-          path: build/AntForestPort-v3.3.3.dylib
+          name: AntForestPort-${{ steps.buildver.outputs.tag }}-dylib
+          path: build/AntForestPort-${{ steps.buildver.outputs.tag }}.dylib
           if-no-files-found: error
