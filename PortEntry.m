@@ -158,7 +158,7 @@ static BOOL isDodoURL(NSURL *url) {
 
 static BOOL isFarmURL(NSURL *url) {
     if (!url) return NO;
-    if ([AntForestManager isManorURL:url]) return NO;
+    if ([AntForestManager isManorURL:url] || [AntForestManager isVillageURL:url]) return NO;
     NSString *text = [url.absoluteString lowercaseString];
     if ([text containsString:@"66666674"] || [text containsString:@"2017090512380701"] || [text containsString:@"antfarm"] || [text containsString:@"ant_farm"]) return NO;
     return [text containsString:@"alipayfarm"] ||
@@ -1136,6 +1136,7 @@ static void installEarnEnergyCollector(id controller) {
 @property (nonatomic, strong) UIButton *rewardButton;
 @property (nonatomic, strong) UIButton *rainGrantButton;
 @property (nonatomic, strong) UIButton *manorHireButton;
+@property (nonatomic, strong) UIButton *villageButton;
 @property (nonatomic, strong) UILabel *speedModeDetailLabel;
 @property (nonatomic, strong) UIButton *riskCooldownButton;
 @end
@@ -2569,6 +2570,16 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     UIButton *manorHire = [self settingsButtonWithTitle:@"蚂蚁庄园雇佣好友" detail:manorHireDetail icon:@"person.2.fill" action:@selector(showManorHire)];
     self.manorHireButton = manorHire;
     
+    AntForestManager *afmSet = AntForestManager.sharedInstance;
+    NSInteger vHours = (afmSet.antVillageStallHours >= 2 && afmSet.antVillageStallHours <= 6) ? afmSet.antVillageStallHours : 6;
+    NSString *villageDetail = [NSString stringWithFormat:@"领木兰币/签到/贴罚单/加速任务（点此设置：摆满%ldh收摊/回原好友=%@/请走超时=%@）", (long)vHours, afmSet.enableAntVillageReopenToOriginalFriend ? @"开" : @"关", afmSet.enableAntVillageKickTimeout ? @"开" : @"关"];
+    UIButton *villageBtn = [self settingsButtonWithTitle:@"蚂蚁新村" detail:villageDetail icon:@"storefront.fill" action:@selector(showAntVillageOptions)];
+    self.villageButton = villageBtn;
+    UISwitch *villageSwitch = [[UISwitch alloc] init]; villageSwitch.on = afmSet.enableAutoAntVillage; villageSwitch.translatesAutoresizingMaskIntoConstraints = NO; [villageSwitch addTarget:self action:@selector(toggleAutoAntVillage:) forControlEvents:UIControlEventValueChanged]; [villageBtn addSubview:villageSwitch];
+    
+    UIButton *memberSignBtn = [self settingsButtonWithTitle:@"支付宝会员签到领积分" detail:@"森林首页后台纯 RPC 自动每日签到并领取全部待领积分凭证" icon:@"crown.fill" action:nil];
+    UISwitch *memberSignSwitch = [[UISwitch alloc] init]; memberSignSwitch.on = afmSet.enableAutoMemberSign; memberSignSwitch.translatesAutoresizingMaskIntoConstraints = NO; [memberSignSwitch addTarget:self action:@selector(toggleAutoMemberSign:) forControlEvents:UIControlEventValueChanged]; [memberSignBtn addSubview:memberSignSwitch];
+    
     UIButton *patrolNew = [self settingsButtonWithTitle:@"新版保护地（大富翁）" detail:@"森林首页后台自动完成巡护步数任务、领机会、掷骰子并确认事件" icon:@"dice.fill" action:nil];
     UISwitch *patrolNewSwitch = [[UISwitch alloc] init]; patrolNewSwitch.on = AntForestManager.sharedInstance.enableAutoPatrolNew; patrolNewSwitch.translatesAutoresizingMaskIntoConstraints = NO; [patrolNewSwitch addTarget:self action:@selector(toggleAutoPatrolNew:) forControlEvents:UIControlEventValueChanged]; [patrolNew addSubview:patrolNewSwitch];
     
@@ -2578,7 +2589,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     UIButton *taskDiag = [self settingsButtonWithTitle:@"任务诊断探针" detail:@"记录被跳过任务明细与 RPC 失败回包（自动脱敏，右上角可一键导出 .log）" icon:@"doc.text.magnifyingglass" action:nil];
     UISwitch *taskDiagSwitch = [[UISwitch alloc] init]; taskDiagSwitch.on = AntForestManager.sharedInstance.enableTaskDiagProbe; taskDiagSwitch.translatesAutoresizingMaskIntoConstraints = NO; [taskDiagSwitch addTarget:self action:@selector(toggleTaskDiagProbe:) forControlEvents:UIControlEventValueChanged]; [taskDiag addSubview:taskDiagSwitch];
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:revive]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorHire]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:taskDiag];
+    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:revive]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorHire]; [contentView addSubview:villageBtn]; [contentView addSubview:memberSignBtn]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:taskDiag];
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -2604,7 +2615,9 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [goldenBean.topAnchor constraintEqualToAnchor:farmTasks.bottomAnchor constant:12], [goldenBean.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [goldenBean.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [goldenBean.heightAnchor constraintEqualToConstant:74],
         [manorTasks.topAnchor constraintEqualToAnchor:goldenBean.bottomAnchor constant:12], [manorTasks.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [manorTasks.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [manorTasks.heightAnchor constraintEqualToConstant:70],
         [manorHire.topAnchor constraintEqualToAnchor:manorTasks.bottomAnchor constant:12], [manorHire.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [manorHire.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [manorHire.heightAnchor constraintEqualToConstant:70],
-        [patrolNew.topAnchor constraintEqualToAnchor:manorHire.bottomAnchor constant:12], [patrolNew.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [patrolNew.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [patrolNew.heightAnchor constraintEqualToConstant:70],
+        [villageBtn.topAnchor constraintEqualToAnchor:manorHire.bottomAnchor constant:12], [villageBtn.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [villageBtn.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [villageBtn.heightAnchor constraintEqualToConstant:72],
+        [memberSignBtn.topAnchor constraintEqualToAnchor:villageBtn.bottomAnchor constant:12], [memberSignBtn.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memberSignBtn.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memberSignBtn.heightAnchor constraintEqualToConstant:70],
+        [patrolNew.topAnchor constraintEqualToAnchor:memberSignBtn.bottomAnchor constant:12], [patrolNew.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [patrolNew.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [patrolNew.heightAnchor constraintEqualToConstant:70],
         [ecoLife.topAnchor constraintEqualToAnchor:patrolNew.bottomAnchor constant:12], [ecoLife.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [ecoLife.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [ecoLife.heightAnchor constraintEqualToConstant:70],
         [taskDiag.topAnchor constraintEqualToAnchor:ecoLife.bottomAnchor constant:12], [taskDiag.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [taskDiag.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [taskDiag.heightAnchor constraintEqualToConstant:70],
         [taskDiag.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
@@ -2619,6 +2632,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [farmTasksSwitch.trailingAnchor constraintEqualToAnchor:farmTasks.trailingAnchor constant:-18], [farmTasksSwitch.centerYAnchor constraintEqualToAnchor:farmTasks.centerYAnchor],
         [goldenBeanSwitch.trailingAnchor constraintEqualToAnchor:goldenBean.trailingAnchor constant:-18], [goldenBeanSwitch.centerYAnchor constraintEqualToAnchor:goldenBean.centerYAnchor],
         [manorTasksSwitch.trailingAnchor constraintEqualToAnchor:manorTasks.trailingAnchor constant:-18], [manorTasksSwitch.centerYAnchor constraintEqualToAnchor:manorTasks.centerYAnchor],
+        [villageSwitch.trailingAnchor constraintEqualToAnchor:villageBtn.trailingAnchor constant:-18], [villageSwitch.centerYAnchor constraintEqualToAnchor:villageBtn.centerYAnchor],
+        [memberSignSwitch.trailingAnchor constraintEqualToAnchor:memberSignBtn.trailingAnchor constant:-18], [memberSignSwitch.centerYAnchor constraintEqualToAnchor:memberSignBtn.centerYAnchor],
         [patrolNewSwitch.trailingAnchor constraintEqualToAnchor:patrolNew.trailingAnchor constant:-18], [patrolNewSwitch.centerYAnchor constraintEqualToAnchor:patrolNew.centerYAnchor],
         [ecoLifeSwitch.trailingAnchor constraintEqualToAnchor:ecoLife.trailingAnchor constant:-18], [ecoLifeSwitch.centerYAnchor constraintEqualToAnchor:ecoLife.centerYAnchor],
         [taskDiagSwitch.trailingAnchor constraintEqualToAnchor:taskDiag.trailingAnchor constant:-18], [taskDiagSwitch.centerYAnchor constraintEqualToAnchor:taskDiag.centerYAnchor],
@@ -2669,6 +2684,53 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                     : @"已开启（自动好友榜）；未指定好友时从庄园好友榜自动雇佣");
         }
     }
+    [self updateVillageButtonDetail];
+}
+
+- (void)updateVillageButtonDetail {
+    if (!self.villageButton) return;
+    UILabel *detailLabel = (UILabel *)[self.villageButton viewWithTag:1002];
+    if (!detailLabel) return;
+    AntForestManager *m = AntForestManager.sharedInstance;
+    NSInteger vHours = (m.antVillageStallHours >= 2 && m.antVillageStallHours <= 6) ? m.antVillageStallHours : 6;
+    detailLabel.text = [NSString stringWithFormat:@"领木兰币/签到/贴罚单/加速任务（点此设置：摆满%ldh收摊/回原好友=%@/请走超时=%@）", (long)vHours, m.enableAntVillageReopenToOriginalFriend ? @"开" : @"关", m.enableAntVillageKickTimeout ? @"开" : @"关"];
+}
+
+- (void)showAntVillageOptions {
+    AntForestManager *m = AntForestManager.sharedInstance;
+    NSInteger curH = (m.antVillageStallHours >= 2 && m.antVillageStallHours <= 6) ? m.antVillageStallHours : 6;
+    NSString *msg = [NSString stringWithFormat:@"当前：摆满 %ld 小时收摊 · 回原好友=%@ · 请走超时=%@", (long)curH, m.enableAntVillageReopenToOriginalFriend ? @"开" : @"关", m.enableAntVillageKickTimeout ? @"开" : @"关"];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"蚂蚁新村设置" message:msg preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction actionWithTitle:(m.enableAntVillageReopenToOriginalFriend ? @"关闭「收摊后回原好友家重摆」" : @"开启「收摊后回原好友家重摆」") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        BOOL next = !m.enableAntVillageReopenToOriginalFriend;
+        m.enableAntVillageReopenToOriginalFriend = next;
+        [NSUserDefaults.standardUserDefaults setBool:next forKey:@"enableAntVillageReopenToOriginalFriend"];
+        [m recordStage:[NSString stringWithFormat:@"蚂蚁新村 · 小摊回到原好友家已%@", next ? @"开启" : @"关闭"]];
+        [weakSelf updateVillageButtonDetail];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:(m.enableAntVillageKickTimeout ? @"关闭「自动请走超时好友」" : @"开启「自动请走超时好友」") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        BOOL next = !m.enableAntVillageKickTimeout;
+        m.enableAntVillageKickTimeout = next;
+        [NSUserDefaults.standardUserDefaults setBool:next forKey:@"enableAntVillageKickTimeout"];
+        [m recordStage:[NSString stringWithFormat:@"蚂蚁新村 · 自动请走超时好友已%@", next ? @"开启" : @"关闭"]];
+        [weakSelf updateVillageButtonDetail];
+    }]];
+    for (NSInteger h = 2; h <= 6; h++) {
+        NSString *t = [NSString stringWithFormat:@"收摊重摆时长：摆满 %ld 小时%@", (long)h, (h == curH ? @"（当前）" : @"")];
+        [sheet addAction:[UIAlertAction actionWithTitle:t style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            m.antVillageStallHours = h;
+            [NSUserDefaults.standardUserDefaults setInteger:h forKey:@"antVillageStallHours"];
+            [m recordStage:[NSString stringWithFormat:@"蚂蚁新村 · 收摊重摆时长已设置为摆满 %ld 小时", (long)h]];
+            [weakSelf updateVillageButtonDetail];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    if (sheet.popoverPresentationController && self.villageButton) {
+        sheet.popoverPresentationController.sourceView = self.villageButton;
+        sheet.popoverPresentationController.sourceRect = self.villageButton.bounds;
+    }
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 - (void)showSchedule { [self.navigationController pushViewController:[[AntForestSchedulePanel alloc] init] animated:YES]; }
 - (void)showStepSimulator { [self.navigationController pushViewController:[[AntForestStepSimulatorPanel alloc] init] animated:YES]; }
@@ -2775,6 +2837,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 - (void)toggleAutoFarmTasks:(UISwitch *)sender { AntForestManager.sharedInstance.enableAutoFarmTasks = sender.on; [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableAutoFarmTasks"]; [AntForestManager.sharedInstance recordStage:[NSString stringWithFormat:@"芭芭农场 · 做任务集肥料已%@", sender.on ? @"开启" : @"关闭"]]; }
 - (void)toggleAutoGoldenBean:(UISwitch *)sender { AntForestManager.sharedInstance.enableAutoGoldenBean = sender.on; [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableAutoGoldenBean"]; [AntForestManager.sharedInstance recordStage:[NSString stringWithFormat:@"金豆夺宝 · 攒豆联动抽抽乐已%@", sender.on ? @"开启" : @"关闭"]]; }
 - (void)toggleAutoManor:(UISwitch *)sender { AntForestManager.sharedInstance.enableAutoManor = sender.on; [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableAutoManor"]; [AntForestManager.sharedInstance recordStage:[NSString stringWithFormat:@"蚂蚁庄园 · 功能已%@", sender.on ? @"开启" : @"关闭"]]; }
+- (void)toggleAutoAntVillage:(UISwitch *)sender { AntForestManager.sharedInstance.enableAutoAntVillage = sender.on; [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableAutoAntVillage"]; [AntForestManager.sharedInstance recordStage:[NSString stringWithFormat:@"蚂蚁新村 · 功能已%@", sender.on ? @"开启" : @"关闭"]]; }
+- (void)toggleAutoMemberSign:(UISwitch *)sender { AntForestManager.sharedInstance.enableAutoMemberSign = sender.on; [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableAutoMemberSign"]; [AntForestManager.sharedInstance recordStage:[NSString stringWithFormat:@"支付宝会员签到领积分 · 功能已%@", sender.on ? @"开启" : @"关闭"]]; }
 - (void)toggleAutoPatrolNew:(UISwitch *)sender { AntForestManager.sharedInstance.enableAutoPatrolNew = sender.on; [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableAutoPatrolNew"]; [AntForestManager.sharedInstance recordStage:[NSString stringWithFormat:@"新版保护地（大富翁） · 功能已%@", sender.on ? @"开启" : @"关闭"]]; }
 - (void)toggleAutoEcoLife:(UISwitch *)sender { AntForestManager.sharedInstance.enableAutoEcoLife = sender.on; [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableAutoEcoLife"]; [AntForestManager.sharedInstance recordStage:[NSString stringWithFormat:@"光盘行动与绿色打卡 · 功能已%@", sender.on ? @"开启" : @"关闭"]]; }
 - (void)toggleTaskDiagProbe:(UISwitch *)sender { AntForestManager.sharedInstance.enableTaskDiagProbe = sender.on; [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableTaskDiagProbe"]; [AntForestManager.sharedInstance recordStage:[NSString stringWithFormat:@"任务诊断探针 · 已%@", sender.on ? @"开启（记录跳过与 RPC 失败明细）" : @"关闭"]]; }
@@ -3398,8 +3462,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     NSArray *records = [logs filteredArrayUsingPredicate:predicate];
     NSArray *taskDiags = manager.taskDiagRecords;
     NSString *rewardDesc = manager.enableAutoRewardTasks ? [NSString stringWithFormat:@"开（每日 %@）", manager.rewardTaskStartTime ?: @"07:00"] : @"关";
-    NSString *header = [NSString stringWithFormat:@"AntForestPort-Ocean 收取日志（%@）\n导出时间：%@\n配置：收取好友能量=%@，收取自己=%@，收取节奏=%@，自动能量雨=%@，赚能量（打地鼠玩法）=%@，神奇海洋清理=%@，神奇海洋任务=%@，领奖励与森林寻宝=%@，AI摸鱼=%@，神奇物种任务=%@，芭芭农场做任务集肥料=%@，金豆夺宝=%@，蚂蚁庄园=%@，庄园雇佣小鸡=%@，新版保护地（大富翁）=%@，光盘与绿色打卡=%@，任务诊断探针=%@，自动复活好友过期能量=%@，后台循环=%@，循环间隔=%ld 秒，定时收取=%@，打开蚂蚁森林自动浇水=%@，定时自动浇水=%@（%ld g，%lu 位好友），步数模拟=%@\n统计：今日=%ld g，累计=%ld g，常规日志=%lu，任务诊断=%lu\n\n",
-                      afBuildTagString(), getCurrentDateTimeString(), manager.enableAutoCollect ? @"开" : @"关", manager.enableSelfCollect ? @"开" : @"关", (manager.collectSpeedMode == 2 ? @"极速" : (manager.collectSpeedMode == 1 ? @"均衡" : @"安全")), manager.enableAutoRain ? @"开" : @"关", manager.enableAutoEarn ? @"开" : @"关", manager.enableCleanOcean ? @"开" : @"关", manager.enableAutoOceanTasks ? @"开" : @"关", rewardDesc, manager.enableAutoAIFish ? @"开" : @"关", manager.enableAutoDodoTasks ? @"开" : @"关", manager.enableAutoFarmTasks ? @"开" : @"关", manager.enableAutoGoldenBean ? @"开" : @"关", manager.enableAutoManor ? @"开" : @"关", manager.enableManorHire ? @"开" : @"关", manager.enableAutoPatrolNew ? @"开" : @"关", manager.enableAutoEcoLife ? @"开" : @"关", manager.enableTaskDiagProbe ? @"开" : @"关", manager.enableAutoRevive ? @"开" : @"关", manager.enableBackgroundLoop ? @"开" : @"关", (long)manager.collectInterval, manager.enableScheduledCollect ? @"开" : @"关", manager.enableWaterOnLaunch ? @"开" : @"关", manager.enableAutoWater ? @"开" : @"关", (long)manager.waterGrams, (unsigned long)manager.waterFriendIds.count, AFStepSimulator.shared.enabled ? @"开" : @"关", (long)manager.todayCollectedEnergy, (long)manager.totalCollectedEnergy, (unsigned long)records.count, (unsigned long)taskDiags.count];
+    NSString *header = [NSString stringWithFormat:@"AntForestPort-Ocean 收取日志（%@）\n导出时间：%@\n配置：收取好友能量=%@，收取自己=%@，收取节奏=%@，自动能量雨=%@，赚能量（打地鼠玩法）=%@，神奇海洋清理=%@，神奇海洋任务=%@，领奖励与森林寻宝=%@，AI摸鱼=%@，神奇物种任务=%@，芭芭农场做任务集肥料=%@，金豆夺宝=%@，蚂蚁庄园=%@，庄园雇佣小鸡=%@，蚂蚁新村=%@（收摊%ldh/回原好友=%@/请走超时=%@），支付宝会员签到=%@，新版保护地（大富翁）=%@，光盘与绿色打卡=%@，任务诊断探针=%@，自动复活好友过期能量=%@，后台循环=%@，循环间隔=%ld 秒，定时收取=%@，打开蚂蚁森林自动浇水=%@，定时自动浇水=%@（%ld g，%lu 位好友），步数模拟=%@\n统计：今日=%ld g，累计=%ld g，常规日志=%lu，任务诊断=%lu\n\n",
+                      afBuildTagString(), getCurrentDateTimeString(), manager.enableAutoCollect ? @"开" : @"关", manager.enableSelfCollect ? @"开" : @"关", (manager.collectSpeedMode == 2 ? @"极速" : (manager.collectSpeedMode == 1 ? @"均衡" : @"安全")), manager.enableAutoRain ? @"开" : @"关", manager.enableAutoEarn ? @"开" : @"关", manager.enableCleanOcean ? @"开" : @"关", manager.enableAutoOceanTasks ? @"开" : @"关", rewardDesc, manager.enableAutoAIFish ? @"开" : @"关", manager.enableAutoDodoTasks ? @"开" : @"关", manager.enableAutoFarmTasks ? @"开" : @"关", manager.enableAutoGoldenBean ? @"开" : @"关", manager.enableAutoManor ? @"开" : @"关", manager.enableManorHire ? @"开" : @"关", manager.enableAutoAntVillage ? @"开" : @"关", (long)((manager.antVillageStallHours >= 2 && manager.antVillageStallHours <= 6) ? manager.antVillageStallHours : 6), manager.enableAntVillageReopenToOriginalFriend ? @"开" : @"关", manager.enableAntVillageKickTimeout ? @"开" : @"关", manager.enableAutoMemberSign ? @"开" : @"关", manager.enableAutoPatrolNew ? @"开" : @"关", manager.enableAutoEcoLife ? @"开" : @"关", manager.enableTaskDiagProbe ? @"开" : @"关", manager.enableAutoRevive ? @"开" : @"关", manager.enableBackgroundLoop ? @"开" : @"关", (long)manager.collectInterval, manager.enableScheduledCollect ? @"开" : @"关", manager.enableWaterOnLaunch ? @"开" : @"关", manager.enableAutoWater ? @"开" : @"关", (long)manager.waterGrams, (unsigned long)manager.waterFriendIds.count, AFStepSimulator.shared.enabled ? @"开" : @"关", (long)manager.todayCollectedEnergy, (long)manager.totalCollectedEnergy, (unsigned long)records.count, (unsigned long)taskDiags.count];
     NSMutableString *fullOutput = [NSMutableString stringWithString:header];
     if (records.count) {
         [fullOutput appendString:[records componentsJoinedByString:@"\n\n"]];
@@ -3518,6 +3582,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 static NSString *detectModuleIdForURL(NSURL *url, id controller) {
     if (!url) return @"UNKNOWN";
     if ([AntForestManager isManorURL:url]) return @"MANOR";
+    if ([AntForestManager isVillageURL:url]) return @"VILLAGE";
     if (isGoldenBeanURL(url)) return @"GOLDENBEAN";
     if (isFarmURL(url)) return @"FARM";
     if (isLotteryURL(url)) return @"LOTTERY";
@@ -3825,6 +3890,12 @@ static void initializeManager(void) {
     manager.enableAutoFarmTasks = [defaults objectForKey:@"enableAutoFarmTasks"] ? [defaults boolForKey:@"enableAutoFarmTasks"] : YES;
     manager.enableAutoGoldenBean = [defaults objectForKey:@"enableAutoGoldenBean"] ? [defaults boolForKey:@"enableAutoGoldenBean"] : YES;
     manager.enableAutoManor = [defaults objectForKey:@"enableAutoManor"] ? [defaults boolForKey:@"enableAutoManor"] : YES;
+    manager.enableAutoAntVillage = [defaults objectForKey:@"enableAutoAntVillage"] ? [defaults boolForKey:@"enableAutoAntVillage"] : YES;
+    NSInteger savedVillageHours = [defaults integerForKey:@"antVillageStallHours"];
+    manager.antVillageStallHours = (savedVillageHours >= 2 && savedVillageHours <= 6) ? savedVillageHours : 6;
+    manager.enableAntVillageKickTimeout = [defaults objectForKey:@"enableAntVillageKickTimeout"] ? [defaults boolForKey:@"enableAntVillageKickTimeout"] : YES;
+    manager.enableAntVillageReopenToOriginalFriend = [defaults objectForKey:@"enableAntVillageReopenToOriginalFriend"] ? [defaults boolForKey:@"enableAntVillageReopenToOriginalFriend"] : YES;
+    manager.enableAutoMemberSign = [defaults objectForKey:@"enableAutoMemberSign"] ? [defaults boolForKey:@"enableAutoMemberSign"] : YES;
     manager.enableAutoPatrol = NO;
     manager.enableAutoPatrolNew = [defaults objectForKey:@"enableAutoPatrolNew"] ? [defaults boolForKey:@"enableAutoPatrolNew"] : YES;
     manager.enableAutoEcoLife = [defaults objectForKey:@"enableAutoEcoLife"] ? [defaults boolForKey:@"enableAutoEcoLife"] : YES;
@@ -4215,6 +4286,22 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
         }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(500 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
             [manager checkAndRunManorAutomations];
+        });
+    }
+    if ([AntForestManager isVillageURL:url] && manager.enableAutoAntVillage) {
+        id bridge = rewardBridgeFromController(self) ?: forestBridgeFromController(self);
+        if (bridge && [bridge respondsToSelector:@selector(_doFlushMessageQueue:url:)]) {
+            manager.villageBridge = bridge;
+            manager.villageH5Url = url.absoluteString;
+        }
+        static NSTimeInterval sLastVillageEntryLogAt = 0;
+        NSTimeInterval nowVEntry = [[NSDate date] timeIntervalSince1970];
+        if (nowVEntry - sLastVillageEntryLogAt >= 45.0) {
+            sLastVillageEntryLogAt = nowVEntry;
+            [manager recordStage:@"蚂蚁新村：进入新村，已就绪 Bridge，开始自动收币、摆摊与加速任务..."];
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(800 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            [manager runAntVillageAutomationWithForce:YES];
         });
     }
     addLogButton(self, revealLeaf);
@@ -4670,13 +4757,14 @@ static id portTransformResponseData(id self, SEL _cmd, id value) {
     BOOL isForestByUrl = ctrlUrl && isForestHomeURL(ctrlUrl);
     BOOL isKnownForestBridge = (manager.jsBridge == self);
     BOOL isManorByUrl = ctrlUrl && [AntForestManager isManorURL:ctrlUrl];
+    BOOL isVillageByUrl = ctrlUrl && [AntForestManager isVillageURL:ctrlUrl];
     BOOL isGoldenBeanByUrl = ctrlUrl && isGoldenBeanURL(ctrlUrl);
-    BOOL isFarmByUrl = !isGoldenBeanByUrl && ctrlUrl && isFarmURL(ctrlUrl);
+    BOOL isFarmByUrl = !isGoldenBeanByUrl && !isVillageByUrl && ctrlUrl && isFarmURL(ctrlUrl);
 
-    // 森林首页绝对优先保护：若是森林首页URL或已绑定的森林首页Bridge（且未发生向庄园/农场的明确跳转），100%锁定为森林，绝不被农场/庄园判定截胡！
+    // 森林首页绝对优先保护：若是森林首页URL或已绑定的森林首页Bridge（且未发生向庄园/农场/新村的明确跳转），100%锁定为森林，绝不被农场/庄园判定截胡！
     BOOL isForest = NO;
-    if (isForestByUrl || (isKnownForestBridge && !isManorByUrl && !isFarmByUrl && !isGoldenBeanByUrl) || isForestResponse(value)) {
-        if (!isManorByUrl && !isFarmByUrl && !isGoldenBeanByUrl) {
+    if (isForestByUrl || (isKnownForestBridge && !isManorByUrl && !isVillageByUrl && !isFarmByUrl && !isGoldenBeanByUrl) || isForestResponse(value)) {
+        if (!isManorByUrl && !isVillageByUrl && !isFarmByUrl && !isGoldenBeanByUrl) {
             isForest = YES;
         }
     }
@@ -4783,6 +4871,22 @@ static id portTransformResponseData(id self, SEL _cmd, id value) {
                 });
             }
             [manager handleManorResponse:dict ?: resData];
+        }
+        NSString *vCbId = [NSString stringWithFormat:@"%@", dict[@"responseId"] ?: (dict[@"callbackId"] ?: @"")];
+        if (vCbId.length && [vCbId hasPrefix:@"rpc_af_member_"] && manager.enableAutoMemberSign) {
+            [manager handleMemberSignResponse:(resData ?: dict) respId:vCbId opType:gLastRpcOperationType];
+        } else if (manager.enableAutoAntVillage && (isVillageByUrl || [AntForestManager isVillageResponse:(dict ?: resData) respId:vCbId url:ctrlUrl])) {
+            if (isVillageByUrl && manager.villageBridge != self && [self respondsToSelector:@selector(_doFlushMessageQueue:url:)]) {
+                manager.villageBridge = self;
+                manager.villageH5Url = ctrlUrl.absoluteString;
+                static NSTimeInterval sLastVillageBindLogAt = 0;
+                NSTimeInterval nowVBind = [[NSDate date] timeIntervalSince1970];
+                if (nowVBind - sLastVillageBindLogAt >= 45.0) {
+                    sLastVillageBindLogAt = nowVBind;
+                    [manager recordStage:@"蚂蚁新村 · 已绑定新村 H5 Bridge"];
+                }
+            }
+            [manager handleVillageResponse:(dict ?: resData) respId:vCbId];
         }
         if (ctrlUrl && isDodoURL(ctrlUrl) && self != manager.jsBridge) {
             if (manager.dodoBridge != self) {

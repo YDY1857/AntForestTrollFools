@@ -87,6 +87,13 @@ NS_ASSUME_NONNULL_BEGIN
 @property (assign, nonatomic) BOOL enableAutoFarmTasks; // 芭芭农场做任务集肥料与小鸡肥料自动领取
 @property (assign, nonatomic) BOOL enableAutoGoldenBean; // 金豆夺宝（零消耗自动攒支金豆并联动农场抽抽乐）
 @property (assign, nonatomic) BOOL enableAutoManor; // 蚂蚁庄园全自动日常（签到、小课堂答题、领饲料、喂小鸡与收肥料）
+@property (assign, nonatomic) BOOL enableAutoAntVillage; // 蚂蚁新村全自动（领木兰币、签到、摆摊/收摊重摆、贴罚单、请走超时与加速任务）
+@property (assign, nonatomic) NSInteger antVillageStallHours; // 蚂蚁新村摆满自动收摊重摆时长（2–6 小时，默认 6）
+@property (assign, nonatomic) BOOL enableAntVillageKickTimeout; // 蚂蚁新村自动请走超时占摊好友（默认开）
+@property (assign, nonatomic) BOOL enableAntVillageReopenToOriginalFriend; // 蚂蚁新村收摊后回原好友家空位重摆（默认开）
+@property (nonatomic, weak, nullable) id villageBridge; // 蚂蚁新村 H5 Bridge
+@property (nonatomic, copy, nullable) NSString *villageH5Url; // 蚂蚁新村当前 URL
+@property (assign, nonatomic) BOOL enableAutoMemberSign; // 支付宝会员自动签到与领取积分凭证
 @property (assign, nonatomic) BOOL enableAutoEcoLife; // 光盘行动与绿色生活打卡（森林首页后台纯 RPC）
 @property (assign, nonatomic) BOOL enableTaskDiagProbe; // 任务诊断探针（记录跳过明细与 RPC 失败回包，自动脱敏）
 @property (nonatomic, weak) id manorBridge; // 蚂蚁庄园 H5 Bridge
@@ -175,6 +182,16 @@ NS_ASSUME_NONNULL_BEGIN
 -(void)runManorTasks;
 -(void)feedManorChicken;
 -(void)collectManorChickenManure;
+
+// 蚂蚁新村（纯 RPC 自动化）
++(BOOL)isVillageURL:(nullable NSURL *)url;
++(BOOL)isVillageResponse:(nullable id)args respId:(nullable NSString *)respId url:(nullable NSURL *)url;
+-(void)runAntVillageAutomationWithForce:(BOOL)force;
+-(void)handleVillageResponse:(id)args respId:(nullable NSString *)respId;
+
+// 支付宝会员自动签到与积分凭证领取（纯 RPC）
+-(void)runMemberSignCheckWithForce:(BOOL)force;
+-(BOOL)handleMemberSignResponse:(NSDictionary *)resData respId:(nullable NSString *)respId opType:(nullable NSString *)opType;
 
 -(void)queryTotalRank;
 -(void)queryRobFlag:(NSString*)uids;

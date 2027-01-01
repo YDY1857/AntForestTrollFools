@@ -121,4 +121,23 @@ for removed in \
     fi
 done
 
-echo "PASS: All RPC 400000040 / H5 fallback / diag probe / ad-task / build-tag / rerun / cleanup checks passed!"
+echo "[11/11] Checking Ant Village and Alipay Member Sign pure-RPC integrations..."
+grep -Fq 'enableAutoAntVillage' "$header_file"
+grep -Fq 'isVillageURL:' "$header_file"
+grep -Fq 'handleVillageResponse:' "$header_file"
+grep -Fq 'enableAutoMemberSign' "$header_file"
+grep -Fq 'com.alipay.antstall.self.home' "$source_file"
+grep -Fq 'com.alipay.adexchange.ad.facade.xlightPlugin' "$source_file"
+grep -Fq 'com.alipay.adtask.biz.mobilegw.service.interaction.finish' "$source_file"
+grep -Fq 'openDailyAnswer.submitAnswer' "$source_file"
+grep -Fq 'ANTSTALL_TASK' "$source_file"
+grep -Fq 'queryMemberSigninCalendar' "$source_file"
+grep -Fq 'queryPointCert' "$source_file"
+grep -Fq 'receivePointByUser' "$source_file"
+grep -Fq 'showAntVillageOptions' "$entry_file"
+grep -Fq 'toggleAutoAntVillage:' "$entry_file"
+grep -Fq 'toggleAutoMemberSign:' "$entry_file"
+grep -Fq 'isVillageResponse:' "$entry_file"
+grep -Fq 'handleMemberSignResponse:' "$entry_file"
+
+echo "PASS: All RPC 400000040 / H5 fallback / diag probe / ad-task / build-tag / rerun / cleanup / village / member checks passed!"
